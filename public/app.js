@@ -1,5 +1,5 @@
-import { icons } from './icons.js?v=4';
-import { SyncPlayer, formatTime } from './player.js?v=4';
+import { icons } from './icons.js?v=5';
+import { SyncPlayer, formatTime } from './player.js?v=5';
 
 const NAME_KEY = 'matinee.name';
 const RECENT_KEY = 'matinee.recentRooms';
@@ -38,10 +38,13 @@ const els = {
   recentRoomsList: $('recent-rooms-list'),
 
   leaveHomeBtn: $('leave-home-btn'),
+  topbar: $('topbar'),
   searchShell: $('search-shell'),
   searchIconSlot: $('search-icon-slot'),
   searchInput: $('yt-search-input'),
   searchClearBtn: $('search-clear-btn'),
+  mobileSearchBtn: $('mobile-search-btn'),
+  mobileSearchCancel: $('mobile-search-cancel'),
   searchDropdown: $('search-dropdown'),
   searchSuggestions: $('search-suggestions'),
   searchStatus: $('search-status'),
@@ -92,16 +95,32 @@ const els = {
 
   shortcutsModal: $('shortcuts-modal'),
   shortcutsClose: $('shortcuts-close'),
+  sheetBackdrop: $('sheet-backdrop'),
   toastRoot: $('toast-root'),
 };
 
 // Mount static icons
 els.searchIconSlot.innerHTML = icons.search(15);
+els.mobileSearchBtn.innerHTML = icons.search(16);
 els.searchClearBtn.innerHTML = icons.x(14);
 els.copyCodeIcon.innerHTML = icons.copy(13);
 els.copyLinkBtn.innerHTML = icons.link(15);
 els.settingsBtn.innerHTML = icons.settings(16);
 els.shortcutsClose.innerHTML = icons.x(15);
+
+// Keep --vvh synced to visualViewport so iOS Safari keyboard doesn't break layout
+function syncViewportHeight() {
+  const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  document.documentElement.style.setProperty('--vvh', `${Math.round(vh)}px`);
+}
+syncViewportHeight();
+window.visualViewport?.addEventListener('resize', syncViewportHeight);
+window.visualViewport?.addEventListener('scroll', () => {
+  if (window.matchMedia('(max-width: 960px)').matches && document.activeElement?.tagName === 'INPUT') {
+    window.scrollTo(0, 0);
+  }
+});
+window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 120));
 
 // --- Sync Player instance ---
 const player = new SyncPlayer({
@@ -790,21 +809,65 @@ els.syncStatusBtn.addEventListener('click', () => {
   toast('Synced with room');
 });
 
+function isMobileTopbar() {
+  return window.matchMedia('(max-width: 720px)').matches;
+}
+
+function openSettings() {
+  closeMobileSearch();
+  player.closeMenus();
+  els.settingsPopover.hidden = false;
+  els.topbar.classList.add('settings-open');
+  if (isMobileTopbar() && els.sheetBackdrop) els.sheetBackdrop.hidden = false;
+  const me = state.users.find((u) => u.id === state.youId);
+  if (me) els.popoverNameInput.value = me.name;
+}
+
+function closeSettings() {
+  els.settingsPopover.hidden = true;
+  els.topbar.classList.remove('settings-open');
+  if (els.sheetBackdrop && !player.hasOpenMenu()) els.sheetBackdrop.hidden = true;
+}
+
+function openMobileSearch() {
+  closeSettings();
+  player.closeMenus();
+  els.topbar.classList.add('search-open');
+  requestAnimationFrame(() => els.searchInput.focus());
+}
+
+function closeMobileSearch() {
+  els.topbar.classList.remove('search-open');
+  closeSearchDropdown();
+}
+
 // Settings popover
 els.settingsBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  els.settingsPopover.hidden = !els.settingsPopover.hidden;
-  if (!els.settingsPopover.hidden) {
-    const me = state.users.find((u) => u.id === state.youId);
-    if (me) els.popoverNameInput.value = me.name;
-  }
+  if (els.settingsPopover.hidden) openSettings();
+  else closeSettings();
+});
+
+els.sheetBackdrop?.addEventListener('click', () => {
+  closeSettings();
+  player.closeMenus();
+});
+
+els.mobileSearchBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  openMobileSearch();
+});
+
+els.mobileSearchCancel.addEventListener('click', () => {
+  els.searchInput.blur();
+  closeMobileSearch();
 });
 
 els.popoverNameSave.addEventListener('click', () => {
   const next = saveName(els.popoverNameInput.value);
   if (!next) return;
   sendWS({ type: 'room:rename', name: next });
-  els.settingsPopover.hidden = true;
+  closeSettings();
 });
 
 els.popoverNameInput.addEventListener('keydown', (e) => {
@@ -819,7 +882,7 @@ els.hostOnlyToggle.addEventListener('change', () => {
 });
 
 els.shortcutsBtn.addEventListener('click', () => {
-  els.settingsPopover.hidden = true;
+  closeSettings();
   els.shortcutsModal.hidden = false;
 });
 
@@ -1004,7 +1067,7 @@ function highlightActiveResult() {
 
 function playSearchResult(video) {
   sendWS({ type: 'video:load', video, autoplay: true });
-  closeSearchDropdown();
+  closeMobileSearch();
   els.searchInput.blur();
 }
 
@@ -1049,17 +1112,18 @@ els.emptyStarters.addEventListener('click', (e) => {
   const q = chip.dataset.q;
   els.searchInput.value = q;
   els.searchClearBtn.hidden = false;
-  els.searchInput.focus();
+  if (isMobileTopbar()) openMobileSearch();
+  else els.searchInput.focus();
   runSearch(q);
 });
 
 // Outside click closes popovers & search dropdown
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('#search-shell')) {
+  if (!e.target.closest('#search-shell') && !e.target.closest('#mobile-search-btn')) {
     closeSearchDropdown();
   }
   if (!e.target.closest('.settings-wrap')) {
-    els.settingsPopover.hidden = true;
+    closeSettings();
   }
 });
 
@@ -1071,9 +1135,9 @@ document.addEventListener('keydown', (e) => {
 
   if (e.key === 'Escape') {
     els.shortcutsModal.hidden = true;
-    els.settingsPopover.hidden = true;
+    closeSettings();
     player.closeMenus();
-    closeSearchDropdown();
+    closeMobileSearch();
     return;
   }
 

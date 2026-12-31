@@ -20,7 +20,7 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='4' width='20' height='16' rx='3' fill='%231c1b19' stroke='%23f0ede6' stroke-width='1.5'/%3E%3Cpolygon points='10,8.5 16,12 10,15.5' fill='%23d96b43'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="/styles.css?v=4" />
+    <link rel="stylesheet" href="/styles.css?v=5" />
   </head>
   <body>
     <!-- Landing View -->
@@ -89,7 +89,7 @@
 
     <!-- Room View -->
     <div id="room-view" class="room" hidden>
-      <header class="topbar">
+      <header class="topbar" id="topbar">
         <div class="topbar-left">
           <button id="leave-home-btn" class="brand brand-btn" type="button" title="Back to home">
             <span class="brand-mark" aria-hidden="true"></span>
@@ -98,19 +98,24 @@
         </div>
 
         <div class="search-shell" id="search-shell">
-          <div class="search-box">
-            <span class="search-icon" id="search-icon-slot" aria-hidden="true"></span>
-            <input
-              id="yt-search-input"
-              type="text"
-              class="search-input"
-              placeholder="Search YouTube or paste a link..."
-              autocomplete="off"
-              spellcheck="false"
-              enterkeyhint="search"
-            />
-            <kbd class="search-kbd" id="search-kbd">/</kbd>
-            <button id="search-clear-btn" class="icon-btn icon-btn-sm" type="button" aria-label="Clear search" hidden></button>
+          <div class="search-box-row">
+            <div class="search-box">
+              <span class="search-icon" id="search-icon-slot" aria-hidden="true"></span>
+              <input
+                id="yt-search-input"
+                type="text"
+                class="search-input"
+                placeholder="Search YouTube or paste a link..."
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
+                enterkeyhint="search"
+              />
+              <kbd class="search-kbd" id="search-kbd">/</kbd>
+              <button id="search-clear-btn" class="icon-btn icon-btn-sm" type="button" aria-label="Clear search" hidden></button>
+            </div>
+            <button id="mobile-search-cancel" class="search-cancel-btn" type="button">Cancel</button>
           </div>
 
           <div id="search-dropdown" class="search-dropdown" hidden>
@@ -128,6 +133,8 @@
             </button>
             <button id="copy-link-btn" class="icon-btn" type="button" title="Copy invite link" aria-label="Copy invite link"></button>
           </div>
+
+          <button id="mobile-search-btn" class="icon-btn mobile-search-btn" type="button" title="Search YouTube" aria-label="Search YouTube"></button>
 
           <button id="avatar-stack-btn" class="avatar-stack" type="button" title="View people in room"></button>
 
@@ -392,6 +399,6 @@
     <!-- Subtle toast container -->
     <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=4"></script>
+    <script type="module" src="/app.js?v=5"></script>
   </body>
 </html>
