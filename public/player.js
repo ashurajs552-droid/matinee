@@ -102,6 +102,7 @@ export class SyncPlayer {
     this.lastBuffering = false;
     this.reportedDurationFor = null;
     this.autoplayTimer = null;
+    this.readyWatchdog = null;
     this.controlsIdleTimer = null;
     this.isDraggingScrub = false;
     this.dragRatio = 0;
@@ -380,25 +381,29 @@ export class SyncPlayer {
     });
   }
 
-  buildIframeUrl(videoId) {
-    const host = this.useNoCookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
-    const params = new URLSearchParams({
-      enablejsapi: '1',
-      autoplay: '0',
-      controls: '0',
-      disablekb: '1',
-      fs: '0',
-      iv_load_policy: '3',
-      modestbranding: '1',
-      playsinline: '1',
-      rel: '0',
-    });
-    if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
-      params.set('origin', window.location.origin);
-      params.set('widget_referrer', window.location.href);
+  clearReadyWatchdog() {
+    if (this.readyWatchdog) {
+      clearTimeout(this.readyWatchdog);
+      this.readyWatchdog = null;
     }
-    const idPart = videoId ? encodeURIComponent(videoId) : '';
-    return `${host}/embed/${idPart}?${params.toString()}`;
+  }
+
+  startReadyWatchdog() {
+    this.clearReadyWatchdog();
+    this.readyWatchdog = setTimeout(() => {
+      if (this.ready || !this.video || this.embedError) return;
+      this.embedError = true;
+      this.clearAutoplayCheck();
+      this.els.autoplayPrompt.hidden = true;
+      this.els.embedOpenLink.href = `https://www.youtube.com/watch?v=${encodeURIComponent(this.video.id)}`;
+      if (this.els.embedErrorTitle) this.els.embedErrorTitle.textContent = "Video player didn't load";
+      if (this.els.embedErrorSub) {
+        this.els.embedErrorSub.textContent =
+          'Your browser or network may be blocking YouTube embeds. Try retrying or open it on YouTube.';
+      }
+      if (this.els.embedRetryBtn) this.els.embedRetryBtn.hidden = false;
+      this.els.embedError.hidden = false;
+    }, 6000);
   }
 
   async ensurePlayer(forceRecreate = false) {
@@ -406,6 +411,7 @@ export class SyncPlayer {
     await loadYouTubeApi();
     if (this.player && !forceRecreate) return;
 
+    this.clearReadyWatchdog();
     if (this.player && forceRecreate) {
       try {
         this.player.destroy();
@@ -415,38 +421,53 @@ export class SyncPlayer {
       this.loadedVideoId = null;
     }
 
-    const hostEl = document.getElementById('yt-player-host');
-    if (!hostEl) return;
-
-    // Ensure the host container exists after YT.Player.destroy()
-    const mountParent = hostEl.parentElement;
-    if (forceRecreate && hostEl.tagName === 'IFRAME') {
+    // Guarantee a clean <div> mount point inside #player-aspect
+    let hostEl = document.getElementById('yt-player-host');
+    if (hostEl && hostEl.tagName !== 'DIV') {
       const fresh = document.createElement('div');
       fresh.id = 'yt-player-host';
-      mountParent.replaceChild(fresh, hostEl);
+      hostEl.replaceWith(fresh);
+      hostEl = fresh;
+    } else if (!hostEl) {
+      const aspect = document.getElementById('player-aspect');
+      if (!aspect) return;
+      hostEl = document.createElement('div');
+      hostEl.id = 'yt-player-host';
+      aspect.prepend(hostEl);
     }
 
-    const targetHost = document.getElementById('yt-player-host');
-    const iframe = document.createElement('iframe');
-    iframe.id = 'yt-player-host';
-    iframe.width = '100%';
-    iframe.height = '100%';
-    iframe.title = 'YouTube video player';
-    iframe.frameBorder = '0';
-    iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-    iframe.setAttribute(
-      'allow',
-      'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
-    );
-    iframe.setAttribute('allowfullscreen', '');
-    iframe.src = this.buildIframeUrl(this.video?.id || '');
-    targetHost.replaceWith(iframe);
+    const initialVideoId = this.video?.id || '';
+    const playerVars = {
+      autoplay: 0,
+      controls: 0,
+      disablekb: 1,
+      enablejsapi: 1,
+      fs: 0,
+      iv_load_policy: 3,
+      modestbranding: 1,
+      playsinline: 1,
+      rel: 0,
+    };
+    if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+      playerVars.origin = window.location.origin;
+    }
 
-    this.player = new window.YT.Player(iframe, {
+    const config = {
+      width: '100%',
+      height: '100%',
+      host: this.useNoCookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com',
+      playerVars,
       events: {
         onReady: () => {
+          this.clearReadyWatchdog();
           this.ready = true;
           this.applyLocalVolume();
+          try {
+            const iframe = this.player?.getIframe?.();
+            if (iframe) {
+              iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+            }
+          } catch {}
           if (this.video) {
             this.syncVideoAndPlayback(true);
           }
@@ -458,7 +479,24 @@ export class SyncPlayer {
         },
         onError: (e) => this.handleYTError(e.data),
       },
-    });
+    };
+
+    if (initialVideoId) {
+      config.videoId = initialVideoId;
+      this.loadedVideoId = initialVideoId;
+    }
+
+    this.startReadyWatchdog();
+    this.player = new window.YT.Player(hostEl, config);
+
+    // Belt-and-suspenders: tag iframe immediately if already created
+    try {
+      const iframe = this.player?.getIframe?.();
+      if (iframe) {
+        iframe.id = 'yt-player-host';
+        iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+      }
+    } catch {}
   }
 
   async retryCurrentVideo() {
@@ -527,6 +565,7 @@ export class SyncPlayer {
 
     if (!this.video) {
       this.loadedVideoId = null;
+      this.clearReadyWatchdog();
       this.els.emptyStage.hidden = false;
       this.els.controlsBar.hidden = true;
       this.els.shield.hidden = true;
@@ -703,6 +742,7 @@ export class SyncPlayer {
   }
 
   handleYTError(code) {
+    this.clearReadyWatchdog();
     console.warn('[matinee] YouTube player error:', code, 'video:', this.video?.id);
 
     // Error 153 = YouTube couldn't verify referrer/origin header.
