@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>matinee — watch together</title>
     <meta
       name="description"
@@ -193,9 +194,10 @@
 
               <!-- Embed error fallback -->
               <div id="embed-error" class="embed-error" hidden>
-                <p class="embed-error-title">This video can't be embedded</p>
-                <p class="embed-error-sub">The uploader turned off playback on other sites.</p>
+                <p class="embed-error-title" id="embed-error-title">This video can't be embedded</p>
+                <p class="embed-error-sub" id="embed-error-sub">The uploader turned off playback on other sites.</p>
                 <div class="embed-error-actions">
+                  <button id="embed-retry-btn" class="btn btn-secondary btn-sm" type="button">Retry</button>
                   <button id="embed-skip-btn" class="btn btn-primary btn-sm" type="button">Skip to next</button>
                   <a id="embed-open-link" class="btn btn-secondary btn-sm" target="_blank" rel="noopener noreferrer">Open on YouTube</a>
                 </div>

@@ -908,7 +908,7 @@ kbd {
 /* --- Player Frame --- */
 .player-frame {
   width: 100%;
-  max-width: 1180px;
+  max-width: min(1180px, calc((100dvh - 148px) * 16 / 9));
   margin: 0 auto;
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -1107,6 +1107,8 @@ kbd {
 
 .embed-error-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
 }
 
@@ -1465,7 +1467,7 @@ kbd {
 
 /* --- Video Metadata Bar --- */
 .video-meta-bar {
-  max-width: 1180px;
+  max-width: min(1180px, calc((100dvh - 148px) * 16 / 9));
   width: 100%;
   margin: 12px auto 0;
   display: flex;

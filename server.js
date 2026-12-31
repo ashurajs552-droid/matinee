@@ -24,6 +24,10 @@ const wss = new WebSocketServer({ server, path: '/ws' });
 const rooms = new RoomManager();
 
 app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 app.use(express.json({ limit: '64kb' }));
 app.use(
   express.static(path.join(__dirname, 'public'), {

@@ -107,6 +107,8 @@ export class SyncPlayer {
     this.dragRatio = 0;
     this.hasUserGesture = false;
     this.embedError = false;
+    this.triedNoCookieFor = null;
+    this.useNoCookie = false;
     this.lastHardSeekAt = 0;
 
     this.els = {
@@ -119,6 +121,9 @@ export class SyncPlayer {
       autoplayIcon: document.getElementById('autoplay-icon'),
       autoplayLabel: document.getElementById('autoplay-label'),
       embedError: document.getElementById('embed-error'),
+      embedErrorTitle: document.getElementById('embed-error-title'),
+      embedErrorSub: document.getElementById('embed-error-sub'),
+      embedRetryBtn: document.getElementById('embed-retry-btn'),
       embedOpenLink: document.getElementById('embed-open-link'),
       embedSkipBtn: document.getElementById('embed-skip-btn'),
       centerFlash: document.getElementById('center-flash'),
@@ -234,6 +239,7 @@ export class SyncPlayer {
     this.els.btnTheater.addEventListener('click', () => this.toggleTheater());
     this.els.btnFullscreen.addEventListener('click', () => this.toggleFullscreen());
     this.els.embedSkipBtn.addEventListener('click', () => this.cb.onNext());
+    this.els.embedRetryBtn?.addEventListener('click', () => this.retryCurrentVideo());
 
     // Volume (local)
     this.els.btnMute.addEventListener('click', () => this.toggleMute());
@@ -374,25 +380,69 @@ export class SyncPlayer {
     });
   }
 
-  async ensurePlayer() {
-    if (this.player) return;
-    await loadYouTubeApi();
-    if (this.player) return;
+  buildIframeUrl(videoId) {
+    const host = this.useNoCookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
+    const params = new URLSearchParams({
+      enablejsapi: '1',
+      autoplay: '0',
+      controls: '0',
+      disablekb: '1',
+      fs: '0',
+      iv_load_policy: '3',
+      modestbranding: '1',
+      playsinline: '1',
+      rel: '0',
+    });
+    if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+      params.set('origin', window.location.origin);
+      params.set('widget_referrer', window.location.href);
+    }
+    const idPart = videoId ? encodeURIComponent(videoId) : '';
+    return `${host}/embed/${idPart}?${params.toString()}`;
+  }
 
-    this.player = new window.YT.Player('yt-player-host', {
-      width: '100%',
-      height: '100%',
-      playerVars: {
-        autoplay: 0,
-        controls: 0,
-        disablekb: 1,
-        fs: 0,
-        iv_load_policy: 3,
-        modestbranding: 1,
-        playsinline: 1,
-        rel: 0,
-        origin: window.location.origin,
-      },
+  async ensurePlayer(forceRecreate = false) {
+    if (this.player && !forceRecreate) return;
+    await loadYouTubeApi();
+    if (this.player && !forceRecreate) return;
+
+    if (this.player && forceRecreate) {
+      try {
+        this.player.destroy();
+      } catch {}
+      this.player = null;
+      this.ready = false;
+      this.loadedVideoId = null;
+    }
+
+    const hostEl = document.getElementById('yt-player-host');
+    if (!hostEl) return;
+
+    // Ensure the host container exists after YT.Player.destroy()
+    const mountParent = hostEl.parentElement;
+    if (forceRecreate && hostEl.tagName === 'IFRAME') {
+      const fresh = document.createElement('div');
+      fresh.id = 'yt-player-host';
+      mountParent.replaceChild(fresh, hostEl);
+    }
+
+    const targetHost = document.getElementById('yt-player-host');
+    const iframe = document.createElement('iframe');
+    iframe.id = 'yt-player-host';
+    iframe.width = '100%';
+    iframe.height = '100%';
+    iframe.title = 'YouTube video player';
+    iframe.frameBorder = '0';
+    iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    iframe.setAttribute(
+      'allow',
+      'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
+    );
+    iframe.setAttribute('allowfullscreen', '');
+    iframe.src = this.buildIframeUrl(this.video?.id || '');
+    targetHost.replaceWith(iframe);
+
+    this.player = new window.YT.Player(iframe, {
       events: {
         onReady: () => {
           this.ready = true;
@@ -409,6 +459,13 @@ export class SyncPlayer {
         onError: (e) => this.handleYTError(e.data),
       },
     });
+  }
+
+  async retryCurrentVideo() {
+    if (!this.video) return;
+    this.embedError = false;
+    this.els.embedError.hidden = true;
+    await this.ensurePlayer(true);
   }
 
   // --- Clock Sync (NTP-style lowest-RTT median) ---
@@ -646,13 +703,48 @@ export class SyncPlayer {
   }
 
   handleYTError(code) {
-    // 101 & 150 = owner disabled embedding; 100 = removed/private
-    if ([100, 101, 150, 153].includes(code)) {
+    console.warn('[matinee] YouTube player error:', code, 'video:', this.video?.id);
+
+    // Error 153 = YouTube couldn't verify referrer/origin header.
+    // Auto-retry once using youtube-nocookie.com before showing an error card.
+    if (code === 153 && this.video && this.triedNoCookieFor !== this.video.id) {
+      this.triedNoCookieFor = this.video.id;
+      this.useNoCookie = !this.useNoCookie;
+      this.ensurePlayer(true);
+      return;
+    }
+
+    if ([2, 5, 100, 101, 150, 153].includes(code)) {
       this.embedError = true;
-      this.els.embedOpenLink.href = this.video ? `https://www.youtube.com/watch?v=${this.video.id}` : 'https://youtube.com';
-      this.els.embedError.hidden = false;
       this.clearAutoplayCheck();
       this.els.autoplayPrompt.hidden = true;
+      this.els.embedOpenLink.href = this.video
+        ? `https://www.youtube.com/watch?v=${encodeURIComponent(this.video.id)}`
+        : 'https://www.youtube.com';
+
+      let title = "This video can't be embedded";
+      let sub = 'The uploader turned off playback on other sites.';
+
+      if (code === 153) {
+        title = "Couldn't verify video player";
+        sub = 'Your browser or an extension may be blocking the Referer header (Error 153).';
+      } else if (code === 100) {
+        title = 'Video unavailable';
+        sub = 'This video was removed or set to private.';
+      } else if (code === 101 || code === 150) {
+        title = "This video can't be embedded";
+        sub = `The uploader or region restricts embedded playback (Error ${code}).`;
+      } else if (code === 2 || code === 5) {
+        title = "Couldn't load this video";
+        sub = `YouTube hit a temporary playback error (Error ${code}).`;
+      }
+
+      if (this.els.embedErrorTitle) this.els.embedErrorTitle.textContent = title;
+      if (this.els.embedErrorSub) this.els.embedErrorSub.textContent = sub;
+      if (this.els.embedRetryBtn) {
+        this.els.embedRetryBtn.hidden = code === 100;
+      }
+      this.els.embedError.hidden = false;
     }
   }
 
