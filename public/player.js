@@ -129,6 +129,7 @@ export class SyncPlayer {
       embedSkipBtn: document.getElementById('embed-skip-btn'),
       centerFlash: document.getElementById('center-flash'),
       actorPill: document.getElementById('actor-pill'),
+      fsExitBtn: document.getElementById('fs-exit-btn'),
 
       scrubWrap: document.getElementById('scrub-wrap'),
       scrubProgress: document.getElementById('scrub-progress'),
@@ -239,6 +240,10 @@ export class SyncPlayer {
     this.els.btnCC.addEventListener('click', () => this.toggleCaptions());
     this.els.btnTheater.addEventListener('click', () => this.toggleTheater());
     this.els.btnFullscreen.addEventListener('click', () => this.toggleFullscreen());
+    if (this.els.fsExitBtn) {
+      this.els.fsExitBtn.innerHTML = icons.x(18);
+      this.els.fsExitBtn.addEventListener('click', () => this.exitPseudoFullscreen());
+    }
     this.els.embedSkipBtn.addEventListener('click', () => this.cb.onNext());
     this.els.embedRetryBtn?.addEventListener('click', () => this.retryCurrentVideo());
 
@@ -967,6 +972,7 @@ export class SyncPlayer {
   enterPseudoFullscreen() {
     this.els.frame.classList.add('pseudo-fullscreen');
     document.body.classList.add('player-fs-lock');
+    if (this.els.fsExitBtn) this.els.fsExitBtn.hidden = false;
     this.els.btnFullscreen.innerHTML = icons.minimize(16);
     this.els.btnFullscreen.setAttribute('aria-label', 'Exit fullscreen');
     this.revealControls();
@@ -976,6 +982,7 @@ export class SyncPlayer {
     if (!this.els.frame.classList.contains('pseudo-fullscreen')) return;
     this.els.frame.classList.remove('pseudo-fullscreen');
     document.body.classList.remove('player-fs-lock');
+    if (this.els.fsExitBtn) this.els.fsExitBtn.hidden = true;
     this.els.btnFullscreen.innerHTML = icons.maximize(16);
     this.els.btnFullscreen.setAttribute('aria-label', 'Fullscreen');
     try {
@@ -1004,8 +1011,8 @@ export class SyncPlayer {
       return;
     }
 
-    // Try native Fullscreen API first; fall back to full-viewport CSS fullscreen
-    // (essential on iOS Safari where div.requestFullscreen does not exist).
+    // Try native Fullscreen API first; verify it actually activated after 250ms
+    // (catches iOS Safari & WebKit cases that silently return undefined without throwing).
     const tryNative = this.els.frame.requestFullscreen || this.els.frame.webkitRequestFullscreen;
     if (typeof tryNative === 'function') {
       try {
@@ -1018,6 +1025,12 @@ export class SyncPlayer {
               } catch {}
             })
             .catch(() => this.enterPseudoFullscreen());
+        } else {
+          setTimeout(() => {
+            if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+              this.enterPseudoFullscreen();
+            }
+          }, 250);
         }
         return;
       } catch {

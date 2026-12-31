@@ -20,7 +20,7 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='4' width='20' height='16' rx='3' fill='%231c1b19' stroke='%23f0ede6' stroke-width='1.5'/%3E%3Cpolygon points='10,8.5 16,12 10,15.5' fill='%23d96b43'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="/styles.css?v=6" />
+    <link rel="stylesheet" href="/styles.css?v=7" />
   </head>
   <body>
     <!-- Landing View -->
@@ -61,13 +61,13 @@
 
           <form id="join-room-form" autocomplete="off">
             <div class="code-inputs" id="code-inputs" aria-label="6-digit room code">
-              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="0" aria-label="Digit 1" />
-              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="1" aria-label="Digit 2" />
-              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="2" aria-label="Digit 3" />
+              <input type="text" inputmode="numeric" size="1" maxlength="1" class="code-digit" data-idx="0" aria-label="Digit 1" />
+              <input type="text" inputmode="numeric" size="1" maxlength="1" class="code-digit" data-idx="1" aria-label="Digit 2" />
+              <input type="text" inputmode="numeric" size="1" maxlength="1" class="code-digit" data-idx="2" aria-label="Digit 3" />
               <span class="code-dash" aria-hidden="true">–</span>
-              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="3" aria-label="Digit 4" />
-              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="4" aria-label="Digit 5" />
-              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="5" aria-label="Digit 6" />
+              <input type="text" inputmode="numeric" size="1" maxlength="1" class="code-digit" data-idx="3" aria-label="Digit 4" />
+              <input type="text" inputmode="numeric" size="1" maxlength="1" class="code-digit" data-idx="4" aria-label="Digit 5" />
+              <input type="text" inputmode="numeric" size="1" maxlength="1" class="code-digit" data-idx="5" aria-label="Digit 6" />
             </div>
             <p id="landing-error" class="form-error" hidden></p>
             <button id="join-room-btn" class="btn btn-secondary btn-block" type="submit" disabled>
@@ -192,6 +192,9 @@
 
               <!-- Transient subtle actor indicator -->
               <div id="actor-pill" class="actor-pill" hidden></div>
+
+              <!-- Exit button shown in mobile full-viewport fullscreen -->
+              <button id="fs-exit-btn" class="fs-exit-btn" type="button" aria-label="Exit fullscreen" hidden></button>
 
               <!-- Autoplay / sound unblock overlay -->
               <button id="autoplay-prompt" class="autoplay-prompt" type="button" hidden>
@@ -399,6 +402,6 @@
     <!-- Subtle toast container -->
     <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=6"></script>
+    <script type="module" src="/app.js?v=7"></script>
   </body>
 </html>
