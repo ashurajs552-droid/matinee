@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>matinee — watch together</title>
+    <meta
+      name="description"
+      content="Create a room, share a 6-digit code, and watch YouTube together in sync."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='4' width='20' height='16' rx='3' fill='%231c1b19' stroke='%23f0ede6' stroke-width='1.5'/%3E%3Cpolygon points='10,8.5 16,12 10,15.5' fill='%23d96b43'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <!-- Landing View -->
+    <main id="landing-view" class="landing">
+      <header class="landing-header">
+        <a href="/" class="brand" id="landing-brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-word">matinee</span>
+        </a>
+      </header>
+
+      <section class="landing-center">
+        <div class="landing-copy">
+          <h1>Watch the same screen, from anywhere.</h1>
+          <p>
+            Start a private room, send the 6-digit code, and queue up anything on YouTube. Every play, pause, skip, and speed change stays locked in time for everyone.
+          </p>
+        </div>
+
+        <div class="entry-panel">
+          <div class="field-group">
+            <label for="display-name-input" class="field-label">Your name</label>
+            <input
+              id="display-name-input"
+              type="text"
+              class="text-input"
+              placeholder="e.g. Maya"
+              maxlength="24"
+              autocomplete="nickname"
+            />
+          </div>
+
+          <button id="create-room-btn" class="btn btn-primary btn-block" type="button">
+            Start a new room
+          </button>
+
+          <div class="divider"><span>or join with a code</span></div>
+
+          <form id="join-room-form" autocomplete="off">
+            <div class="code-inputs" id="code-inputs" aria-label="6-digit room code">
+              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="0" aria-label="Digit 1" />
+              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="1" aria-label="Digit 2" />
+              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="2" aria-label="Digit 3" />
+              <span class="code-dash" aria-hidden="true">–</span>
+              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="3" aria-label="Digit 4" />
+              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="4" aria-label="Digit 5" />
+              <input type="text" inputmode="numeric" maxlength="1" class="code-digit" data-idx="5" aria-label="Digit 6" />
+            </div>
+            <p id="landing-error" class="form-error" hidden></p>
+            <button id="join-room-btn" class="btn btn-secondary btn-block" type="submit" disabled>
+              Join room
+            </button>
+          </form>
+
+          <div id="recent-rooms" class="recent-rooms" hidden>
+            <span class="recent-label">Recent</span>
+            <div id="recent-rooms-list" class="recent-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="landing-footer">
+        <span>No account required · Synced over WebSockets</span>
+      </footer>
+    </main>
+
+    <!-- Room View -->
+    <div id="room-view" class="room" hidden>
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="leave-home-btn" class="brand brand-btn" type="button" title="Back to home">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <span class="brand-word">matinee</span>
+          </button>
+        </div>
+
+        <div class="search-shell" id="search-shell">
+          <div class="search-box">
+            <span class="search-icon" id="search-icon-slot" aria-hidden="true"></span>
+            <input
+              id="yt-search-input"
+              type="text"
+              class="search-input"
+              placeholder="Search YouTube or paste a link..."
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <kbd class="search-kbd" id="search-kbd">/</kbd>
+            <button id="search-clear-btn" class="icon-btn icon-btn-sm" type="button" aria-label="Clear search" hidden></button>
+          </div>
+
+          <div id="search-dropdown" class="search-dropdown" hidden>
+            <div id="search-suggestions" class="search-suggestions" hidden></div>
+            <div id="search-status" class="search-status" hidden></div>
+            <div id="search-results" class="search-results"></div>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="room-code-group">
+            <button id="copy-code-btn" class="code-pill" type="button" title="Copy 6-digit room code">
+              <span class="code-pill-value" id="topbar-code">000 000</span>
+              <span class="code-pill-icon" id="copy-code-icon"></span>
+            </button>
+            <button id="copy-link-btn" class="icon-btn" type="button" title="Copy invite link" aria-label="Copy invite link"></button>
+          </div>
+
+          <button id="avatar-stack-btn" class="avatar-stack" type="button" title="View people in room"></button>
+
+          <div class="settings-wrap">
+            <button id="settings-btn" class="icon-btn" type="button" title="Room settings" aria-label="Room settings"></button>
+            <div id="settings-popover" class="popover settings-popover" hidden>
+              <div class="popover-section">
+                <label class="popover-label" for="popover-name-input">Your name</label>
+                <div class="popover-inline">
+                  <input id="popover-name-input" type="text" class="text-input text-input-sm" maxlength="24" />
+                  <button id="popover-name-save" class="btn btn-secondary btn-sm" type="button">Save</button>
+                </div>
+              </div>
+
+              <div class="popover-divider"></div>
+
+              <label class="toggle-row" id="host-only-row">
+                <div>
+                  <div class="toggle-title">Host-only controls</div>
+                  <div class="toggle-sub" id="host-only-sub">Everyone can control playback</div>
+                </div>
+                <input type="checkbox" id="host-only-toggle" class="switch-input" />
+                <span class="switch-track"></span>
+              </label>
+
+              <button id="shortcuts-btn" class="popover-action" type="button">
+                <span>Keyboard shortcuts</span>
+                <kbd>?</kbd>
+              </button>
+
+              <div class="popover-divider"></div>
+
+              <button id="leave-room-btn" class="popover-action popover-action-danger" type="button">
+                Leave room
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div class="room-body" id="room-body">
+        <section class="stage-col">
+          <div class="player-frame" id="player-frame">
+            <div class="player-aspect" id="player-aspect">
+              <div id="yt-player-host"></div>
+
+              <!-- Transparent interaction shield over iframe -->
+              <div id="player-shield" class="player-shield" hidden></div>
+
+              <!-- Floating reactions layer -->
+              <div id="reactions-layer" class="reactions-layer" aria-hidden="true"></div>
+
+              <!-- Center flash feedback (play/pause/skip) -->
+              <div id="center-flash" class="center-flash" aria-hidden="true"></div>
+
+              <!-- Transient subtle actor indicator -->
+              <div id="actor-pill" class="actor-pill" hidden></div>
+
+              <!-- Autoplay / sound unblock overlay -->
+              <button id="autoplay-prompt" class="autoplay-prompt" type="button" hidden>
+                <span id="autoplay-icon"></span>
+                <span id="autoplay-label">Click to sync playback</span>
+              </button>
+
+              <!-- Embed error fallback -->
+              <div id="embed-error" class="embed-error" hidden>
+                <p class="embed-error-title">This video can't be embedded</p>
+                <p class="embed-error-sub">The uploader turned off playback on other sites.</p>
+                <div class="embed-error-actions">
+                  <button id="embed-skip-btn" class="btn btn-primary btn-sm" type="button">Skip to next</button>
+                  <a id="embed-open-link" class="btn btn-secondary btn-sm" target="_blank" rel="noopener noreferrer">Open on YouTube</a>
+                </div>
+              </div>
+
+              <!-- Empty state before a video is loaded -->
+              <div id="empty-stage" class="empty-stage">
+                <div class="empty-stage-inner">
+                  <p class="empty-title">Nothing playing yet</p>
+                  <p class="empty-sub">
+                    Search YouTube above or paste any link to start watching with your room.
+                  </p>
+                  <div class="empty-starters" id="empty-starters">
+                    <button type="button" class="starter-chip" data-q="NPR Tiny Desk Concert">Tiny Desk</button>
+                    <button type="button" class="starter-chip" data-q="lofi hip hop mix">Lo-fi beats</button>
+                    <button type="button" class="starter-chip" data-q="award winning short film">Short films</button>
+                    <button type="button" class="starter-chip" data-q="stand up comedy clip">Stand-up</button>
+                    <button type="button" class="starter-chip" data-q="mini documentary">Documentaries</button>
+                  </div>
+                  <div class="empty-invite">
+                    <span>Invite code</span>
+                    <button type="button" id="empty-code-btn" class="empty-code">000 000</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Custom Synchronized Player Controls -->
+              <div id="controls-bar" class="controls-bar" hidden>
+                <div class="scrub-wrap" id="scrub-wrap" role="slider" aria-label="Seek video" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <div class="scrub-tooltip" id="scrub-tooltip" hidden>0:00</div>
+                  <div class="scrub-track">
+                    <div class="scrub-buffer" id="scrub-buffer"></div>
+                    <div class="scrub-progress" id="scrub-progress">
+                      <span class="scrub-thumb"></span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="controls-row">
+                  <div class="controls-left">
+                    <button id="ctrl-prev" class="ctrl-btn" type="button" title="Previous / Restart" aria-label="Previous video"></button>
+                    <button id="ctrl-back10" class="ctrl-btn" type="button" title="Back 10s (←)" aria-label="Rewind 10 seconds"></button>
+                    <button id="ctrl-play" class="ctrl-btn ctrl-btn-play" type="button" title="Play / Pause (Space)" aria-label="Play"></button>
+                    <button id="ctrl-fwd10" class="ctrl-btn" type="button" title="Forward 10s (→)" aria-label="Forward 10 seconds"></button>
+                    <button id="ctrl-next" class="ctrl-btn" type="button" title="Next in queue (N)" aria-label="Next video"></button>
+
+                    <div class="volume-wrap">
+                      <button id="ctrl-mute" class="ctrl-btn" type="button" title="Mute (M)" aria-label="Mute"></button>
+                      <input id="ctrl-volume" type="range" min="0" max="100" value="100" class="volume-slider" aria-label="Volume" />
+                    </div>
+
+                    <div class="time-readout" id="time-readout">
+                      <span id="time-current">0:00</span>
+                      <span class="time-sep">/</span>
+                      <span id="time-duration">0:00</span>
+                    </div>
+                  </div>
+
+                  <div class="controls-right">
+                    <div class="speed-wrap">
+                      <button id="ctrl-speed" class="ctrl-btn ctrl-btn-text" type="button" title="Playback speed">1×</button>
+                      <div id="speed-popover" class="popover speed-popover" hidden></div>
+                    </div>
+                    <button id="ctrl-loop" class="ctrl-btn" type="button" title="Loop off" aria-label="Toggle loop mode"></button>
+                    <button id="ctrl-cc" class="ctrl-btn" type="button" title="Subtitles / captions" aria-label="Toggle captions"></button>
+                    <button id="ctrl-theater" class="ctrl-btn" type="button" title="Theater mode (T)" aria-label="Theater mode"></button>
+                    <button id="ctrl-fullscreen" class="ctrl-btn" type="button" title="Fullscreen (F)" aria-label="Fullscreen"></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Video info bar below player -->
+          <div class="video-meta-bar">
+            <div class="video-info">
+              <h2 class="video-title" id="now-title">Ready when you are</h2>
+              <div class="video-sub" id="now-sub">
+                <span id="now-channel">Search YouTube to load a video</span>
+                <span class="meta-dot" id="now-dot" hidden>·</span>
+                <span id="now-added-by" hidden></span>
+                <span class="meta-dot" id="now-live-dot" hidden>·</span>
+                <a id="now-yt-link" class="meta-link" target="_blank" rel="noopener noreferrer" hidden>Watch on YouTube</a>
+              </div>
+            </div>
+
+            <div class="video-actions">
+              <div class="reaction-bar" aria-label="Send a reaction">
+                <button type="button" class="react-btn" data-emoji="👍" title="Thumbs up">👍</button>
+                <button type="button" class="react-btn" data-emoji="😂" title="Funny">😂</button>
+                <button type="button" class="react-btn" data-emoji="😮" title="Whoa">😮</button>
+                <button type="button" class="react-btn" data-emoji="👏" title="Clap">👏</button>
+                <button type="button" class="react-btn" data-emoji="❤️" title="Love">❤️</button>
+              </div>
+              <button id="sync-status-btn" class="sync-pill" type="button" title="Click to re-sync now">
+                <span class="sync-dot" id="sync-dot"></span>
+                <span id="sync-text">Connecting</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Sidebar: Chat / Up Next / People -->
+        <aside class="sidebar">
+          <div class="tabs" role="tablist">
+            <button class="tab active" type="button" role="tab" data-tab="chat" aria-selected="true">
+              Chat
+              <span class="tab-dot" id="chat-unread-dot" hidden></span>
+            </button>
+            <button class="tab" type="button" role="tab" data-tab="queue" aria-selected="false">
+              Up next
+              <span class="tab-count" id="queue-count">0</span>
+            </button>
+            <button class="tab" type="button" role="tab" data-tab="people" aria-selected="false">
+              People
+              <span class="tab-count" id="people-count">1</span>
+            </button>
+          </div>
+
+          <!-- Chat Panel -->
+          <div class="tab-panel active" id="panel-chat" role="tabpanel">
+            <div id="chat-messages" class="chat-messages"></div>
+            <form id="chat-form" class="chat-composer" autocomplete="off">
+              <input
+                id="chat-input"
+                type="text"
+                class="chat-input"
+                placeholder="Say something..."
+                maxlength="500"
+              />
+              <button type="submit" class="btn btn-primary btn-sm" id="chat-send-btn">Send</button>
+            </form>
+          </div>
+
+          <!-- Queue Panel -->
+          <div class="tab-panel" id="panel-queue" role="tabpanel" hidden>
+            <div class="queue-header">
+              <span class="queue-hint" id="queue-hint">Videos play automatically in order</span>
+              <button id="queue-clear-btn" class="text-btn" type="button" hidden>Clear</button>
+            </div>
+            <div id="queue-list" class="queue-list"></div>
+          </div>
+
+          <!-- People Panel -->
+          <div class="tab-panel" id="panel-people" role="tabpanel" hidden>
+            <div class="invite-card">
+              <div class="invite-card-top">
+                <span class="invite-label">Room code</span>
+                <span class="invite-note">Share with friends</span>
+              </div>
+              <div class="invite-code" id="sidebar-code">000 000</div>
+              <div class="invite-actions">
+                <button id="sidebar-copy-code" class="btn btn-secondary btn-sm" type="button">Copy code</button>
+                <button id="sidebar-copy-link" class="btn btn-primary btn-sm" type="button">Copy invite link</button>
+              </div>
+            </div>
+            <div id="people-list" class="people-list"></div>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- Shortcuts Modal -->
+    <div id="shortcuts-modal" class="modal-backdrop" hidden>
+      <div class="modal-card" role="dialog" aria-labelledby="shortcuts-title">
+        <div class="modal-header">
+          <h3 id="shortcuts-title">Keyboard shortcuts</h3>
+          <button id="shortcuts-close" class="icon-btn icon-btn-sm" type="button" aria-label="Close"></button>
+        </div>
+        <div class="shortcuts-grid">
+          <div><kbd>Space</kbd> / <kbd>K</kbd></div><span>Play or pause for everyone</span>
+          <div><kbd>←</kbd> / <kbd>J</kbd></div><span>Rewind 10 seconds</span>
+          <div><kbd>→</kbd> / <kbd>L</kbd></div><span>Skip forward 10 seconds</span>
+          <div><kbd>N</kbd></div><span>Play next in queue</span>
+          <div><kbd>M</kbd></div><span>Mute or unmute (local)</span>
+          <div><kbd>F</kbd></div><span>Toggle fullscreen</span>
+          <div><kbd>T</kbd></div><span>Toggle theater mode</span>
+          <div><kbd>/</kbd></div><span>Focus YouTube search</span>
+          <div><kbd>?</kbd></div><span>Show or hide shortcuts</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Subtle toast container -->
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
