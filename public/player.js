@@ -111,6 +111,11 @@ export class SyncPlayer {
     this.triedNoCookieFor = null;
     this.useNoCookie = false;
     this.lastHardSeekAt = 0;
+    this.suppressNativeUntil = 0;
+    this.lastNativeSample = null;
+    // On iPhone/iPod, only YouTube's native player controls can open iOS AVPlayer fullscreen
+    // (hiding Safari's URL bar and tab bar completely).
+    this.useNativeControls = /iPhone|iPod/.test(navigator.userAgent);
 
     this.els = {
       frame: document.getElementById('player-frame'),
@@ -130,6 +135,12 @@ export class SyncPlayer {
       centerFlash: document.getElementById('center-flash'),
       actorPill: document.getElementById('actor-pill'),
       fsExitBtn: document.getElementById('fs-exit-btn'),
+      iosRoomBar: document.getElementById('ios-room-bar'),
+      iosPrev: document.getElementById('ios-prev'),
+      iosBack10: document.getElementById('ios-back10'),
+      iosFwd10: document.getElementById('ios-fwd10'),
+      iosNext: document.getElementById('ios-next'),
+      iosLoop: document.getElementById('ios-loop'),
 
       scrubWrap: document.getElementById('scrub-wrap'),
       scrubProgress: document.getElementById('scrub-progress'),
@@ -246,6 +257,33 @@ export class SyncPlayer {
     }
     this.els.embedSkipBtn.addEventListener('click', () => this.cb.onNext());
     this.els.embedRetryBtn?.addEventListener('click', () => this.retryCurrentVideo());
+
+    if (this.useNativeControls) {
+      this.els.frame.classList.add('native-controls');
+    }
+    if (this.els.iosPrev) {
+      this.els.iosPrev.innerHTML = icons.prev(16);
+      this.els.iosPrev.addEventListener('click', () => this.cb.onPrev());
+    }
+    if (this.els.iosBack10) {
+      this.els.iosBack10.innerHTML = icons.back10(17);
+      this.els.iosBack10.addEventListener('click', () => this.skipBy(-10));
+    }
+    if (this.els.iosFwd10) {
+      this.els.iosFwd10.innerHTML = icons.fwd10(17);
+      this.els.iosFwd10.addEventListener('click', () => this.skipBy(10));
+    }
+    if (this.els.iosNext) {
+      this.els.iosNext.innerHTML = icons.next(16);
+      this.els.iosNext.addEventListener('click', () => this.cb.onNext());
+    }
+    if (this.els.iosLoop) {
+      this.els.iosLoop.addEventListener('click', () => {
+        const order = ['off', 'all', 'one'];
+        const next = order[(order.indexOf(this.playback.loop) + 1) % order.length];
+        this.cb.onLoop(next);
+      });
+    }
 
     // Volume (local)
     this.els.btnMute.addEventListener('click', () => this.toggleMute());
@@ -444,10 +482,10 @@ export class SyncPlayer {
     const initialVideoId = this.video?.id || '';
     const playerVars = {
       autoplay: 0,
-      controls: 0,
-      disablekb: 1,
+      controls: this.useNativeControls ? 1 : 0,
+      disablekb: this.useNativeControls ? 0 : 1,
       enablejsapi: 1,
-      fs: 0,
+      fs: this.useNativeControls ? 1 : 0,
       iv_load_policy: 3,
       modestbranding: 1,
       playsinline: 1,
@@ -570,12 +608,15 @@ export class SyncPlayer {
 
     if (!this.video) {
       this.loadedVideoId = null;
+      this.lastNativeSample = null;
       this.clearReadyWatchdog();
       this.els.emptyStage.hidden = false;
       this.els.controlsBar.hidden = true;
       this.els.shield.hidden = true;
       this.els.autoplayPrompt.hidden = true;
+      if (this.els.iosRoomBar) this.els.iosRoomBar.hidden = true;
       if (this.ready && this.player) {
+        this.suppressNativeUntil = Date.now() + 900;
         try {
           this.player.stopVideo();
         } catch {}
@@ -584,8 +625,9 @@ export class SyncPlayer {
     }
 
     this.els.emptyStage.hidden = true;
-    this.els.controlsBar.hidden = false;
-    this.els.shield.hidden = false;
+    this.els.controlsBar.hidden = this.useNativeControls;
+    this.els.shield.hidden = this.useNativeControls;
+    if (this.els.iosRoomBar) this.els.iosRoomBar.hidden = !this.useNativeControls;
 
     await this.ensurePlayer();
     if (this.ready) {
@@ -601,6 +643,7 @@ export class SyncPlayer {
 
     if (!this.video || !this.ready || !this.player) return;
 
+    this.suppressNativeUntil = Date.now() + 1100;
     const target = this.getTargetTime();
     const forceSeek = reason === 'seek' || reason === 'restart' || reason === 'sync' || reason.startsWith('skip:');
 
@@ -672,6 +715,8 @@ export class SyncPlayer {
       this.els.autoplayPrompt.hidden = true;
       this.renderQualityMenu();
 
+      this.suppressNativeUntil = Date.now() + 1400;
+      this.lastNativeSample = null;
       if (this.playback.playing) {
         this.player.loadVideoById({ videoId: this.video.id, startSeconds: Math.max(0, target) });
         this.scheduleAutoplayCheck();
@@ -691,6 +736,7 @@ export class SyncPlayer {
       return;
     }
 
+    this.suppressNativeUntil = Date.now() + 1100;
     if (initial || Math.abs(this.safeCurrentTime() - target) > 1.0) {
       this.hardSeek(target);
     }
@@ -710,6 +756,8 @@ export class SyncPlayer {
   hardSeek(target) {
     if (!this.ready || !this.player) return;
     this.lastHardSeekAt = Date.now();
+    this.suppressNativeUntil = Date.now() + 1000;
+    this.lastNativeSample = null;
     this.nudging = false;
     try {
       this.player.seekTo(Math.max(0, target), true);
@@ -719,6 +767,7 @@ export class SyncPlayer {
   handleYTState(state) {
     if (!window.YT || !this.video) return;
     const S = window.YT.PlayerState;
+    const userDriven = this.useNativeControls && Date.now() >= this.suppressNativeUntil;
 
     if (state === S.PLAYING) {
       this.clearAutoplayCheck();
@@ -728,8 +777,20 @@ export class SyncPlayer {
       this.applyPreferredQuality();
       this.refreshQualities();
 
-      // If room is supposed to be paused, pause back immediately so we don't drift out
-      if (!this.playback.playing) {
+      if (userDriven) {
+        const cur = this.safeCurrentTime();
+        if (!this.playback.playing) {
+          this.suppressNativeUntil = Date.now() + 800;
+          this.cb.onPlay(cur);
+          return;
+        }
+        if (!this.video.isLive && Math.abs(cur - this.getTargetTime()) > 2.4) {
+          this.suppressNativeUntil = Date.now() + 800;
+          this.cb.onSeek(cur);
+          return;
+        }
+      } else if (!this.playback.playing) {
+        // If room is supposed to be paused, pause back immediately so we don't drift out
         try {
           this.player.pauseVideo();
         } catch {}
@@ -738,6 +799,11 @@ export class SyncPlayer {
       this.setBuffering(true);
     } else if (state === S.PAUSED) {
       this.setBuffering(false);
+      if (userDriven && this.playback.playing) {
+        const cur = this.safeCurrentTime();
+        this.suppressNativeUntil = Date.now() + 800;
+        this.cb.onPause(cur);
+      }
     } else if (state === S.ENDED) {
       this.setBuffering(false);
       if (this.playback.playing) {
@@ -812,6 +878,7 @@ export class SyncPlayer {
 
   scheduleAutoplayCheck() {
     this.clearAutoplayCheck();
+    if (this.useNativeControls) return;
     this.autoplayTimer = setTimeout(() => {
       if (!this.ready || !this.player || !this.playback.playing || this.embedError) return;
       const st = this.player.getPlayerState?.();
@@ -876,6 +943,23 @@ export class SyncPlayer {
 
       const target = this.getTargetTime();
       const actual = this.safeCurrentTime();
+      const now = Date.now();
+
+      if (this.useNativeControls && now >= this.suppressNativeUntil) {
+        if (this.lastNativeSample) {
+          const dt = (now - this.lastNativeSample.at) / 1000;
+          const expectedDelta = dt * this.playback.rate;
+          const actualDelta = actual - this.lastNativeSample.time;
+          if (Math.abs(actualDelta - expectedDelta) > 3.0) {
+            this.suppressNativeUntil = now + 900;
+            this.lastNativeSample = { time: actual, at: now };
+            this.cb.onSeek(actual);
+            return;
+          }
+        }
+        this.lastNativeSample = { time: actual, at: now };
+      }
+
       const diff = target - actual; // positive = we are behind room
       const absDiff = Math.abs(diff);
 
@@ -1180,19 +1264,24 @@ export class SyncPlayer {
 
   updateLoopIcon() {
     const mode = this.playback.loop;
-    if (mode === 'one') {
-      this.els.btnLoop.innerHTML = icons.repeatOne(16);
-      this.els.btnLoop.classList.add('active');
-      this.els.btnLoop.title = 'Loop current video';
-    } else if (mode === 'all') {
-      this.els.btnLoop.innerHTML = icons.repeat(16);
-      this.els.btnLoop.classList.add('active');
-      this.els.btnLoop.title = 'Loop queue';
-    } else {
-      this.els.btnLoop.innerHTML = icons.repeat(16);
-      this.els.btnLoop.classList.remove('active');
-      this.els.btnLoop.title = 'Loop off';
-    }
+    const setLoop = (el) => {
+      if (!el) return;
+      if (mode === 'one') {
+        el.innerHTML = icons.repeatOne(16);
+        el.classList.add('active');
+        el.title = 'Loop current video';
+      } else if (mode === 'all') {
+        el.innerHTML = icons.repeat(16);
+        el.classList.add('active');
+        el.title = 'Loop queue';
+      } else {
+        el.innerHTML = icons.repeat(16);
+        el.classList.remove('active');
+        el.title = 'Loop off';
+      }
+    };
+    setLoop(this.els.btnLoop);
+    setLoop(this.els.iosLoop);
   }
 
   updateVolumeIcon() {

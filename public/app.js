@@ -1,5 +1,5 @@
-import { icons } from './icons.js?v=7';
-import { SyncPlayer, formatTime } from './player.js?v=7';
+import { icons } from './icons.js?v=8';
+import { SyncPlayer, formatTime } from './player.js?v=8';
 
 const NAME_KEY = 'matinee.name';
 const RECENT_KEY = 'matinee.recentRooms';

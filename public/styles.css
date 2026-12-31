@@ -1046,6 +1046,49 @@ body.player-fs-lock {
   pointer-events: none;
 }
 
+/* Native iPhone YouTube player mode: allow direct touches so YouTube launches true iOS AVPlayer fullscreen */
+.player-frame.native-controls #yt-player-host,
+.player-frame.native-controls #yt-player-host iframe {
+  pointer-events: auto;
+  z-index: 6;
+}
+
+.player-frame.native-controls .player-shield,
+.player-frame.native-controls .controls-bar,
+.player-frame.native-controls .fs-exit-btn,
+.player-frame.native-controls .center-flash {
+  display: none !important;
+}
+
+.ios-room-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  height: 38px;
+  padding: 0 8px;
+  background: #171614;
+  border-bottom: 1px solid var(--border);
+}
+
+.ios-bar-btn {
+  flex: 1;
+  height: 32px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+}
+
+.ios-bar-btn:active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.ios-bar-btn.active {
+  color: var(--accent);
+}
+
 .player-shield {
   position: absolute;
   inset: 0;

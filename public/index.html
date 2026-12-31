@@ -20,7 +20,7 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='4' width='20' height='16' rx='3' fill='%231c1b19' stroke='%23f0ede6' stroke-width='1.5'/%3E%3Cpolygon points='10,8.5 16,12 10,15.5' fill='%23d96b43'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="/styles.css?v=7" />
+    <link rel="stylesheet" href="/styles.css?v=8" />
   </head>
   <body>
     <!-- Landing View -->
@@ -285,6 +285,15 @@
             </div>
           </div>
 
+          <!-- Compact room-only controls shown on iPhone beneath native YouTube player -->
+          <div id="ios-room-bar" class="ios-room-bar" hidden>
+            <button id="ios-prev" class="ios-bar-btn" type="button" aria-label="Previous video"></button>
+            <button id="ios-back10" class="ios-bar-btn" type="button" aria-label="Rewind 10 seconds"></button>
+            <button id="ios-fwd10" class="ios-bar-btn" type="button" aria-label="Forward 10 seconds"></button>
+            <button id="ios-next" class="ios-bar-btn" type="button" aria-label="Next in queue"></button>
+            <button id="ios-loop" class="ios-bar-btn" type="button" aria-label="Toggle loop mode"></button>
+          </div>
+
           <!-- Video info bar below player -->
           <div class="video-meta-bar">
             <div class="video-info">
@@ -402,6 +411,6 @@
     <!-- Subtle toast container -->
     <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=7"></script>
+    <script type="module" src="/app.js?v=8"></script>
   </body>
 </html>
