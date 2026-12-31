@@ -2,6 +2,42 @@ import { icons } from './icons.js';
 
 export const ALLOWED_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
+const QUALITY_ORDER = [
+  'highres',
+  'hd2160',
+  'hd1440',
+  'hd1080',
+  'hd720',
+  'large',
+  'medium',
+  'small',
+  'tiny',
+  'auto',
+];
+
+const QUALITY_LABELS = {
+  highres: '4K+',
+  hd2160: '2160p',
+  hd1440: '1440p',
+  hd1080: '1080p',
+  hd720: '720p',
+  large: '480p',
+  medium: '360p',
+  small: '240p',
+  tiny: '144p',
+  auto: 'Auto',
+};
+
+const QUALITY_BADGES = {
+  highres: '4K',
+  hd2160: '4K',
+  hd1440: '2K',
+  hd1080: 'HD',
+  hd720: 'HD',
+};
+
+const DEFAULT_QUALITIES = ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny', 'auto'];
+
 export function formatTime(sec) {
   const s = Math.max(0, Math.floor(sec || 0));
   const h = Math.floor(s / 3600);
@@ -57,6 +93,9 @@ export class SyncPlayer {
     this.muted = localStorage.getItem('matinee.muted') === '1';
     this.captionsOn = false;
     this.theater = false;
+    this.preferredQuality = localStorage.getItem('matinee.quality') || 'auto';
+    this.activeQuality = '';
+    this.availableQualities = [];
 
     // Control & echo guards
     this.nudging = false;
@@ -99,12 +138,15 @@ export class SyncPlayer {
       volSlider: document.getElementById('ctrl-volume'),
       timeCurrent: document.getElementById('time-current'),
       timeDuration: document.getElementById('time-duration'),
+      btnQuality: document.getElementById('ctrl-quality'),
+      qualityPopover: document.getElementById('quality-popover'),
       btnSpeed: document.getElementById('ctrl-speed'),
       speedPopover: document.getElementById('speed-popover'),
       btnLoop: document.getElementById('ctrl-loop'),
       btnCC: document.getElementById('ctrl-cc'),
       btnTheater: document.getElementById('ctrl-theater'),
       btnFullscreen: document.getElementById('ctrl-fullscreen'),
+      sheetBackdrop: document.getElementById('sheet-backdrop'),
     };
 
     this.initUI();
@@ -126,27 +168,52 @@ export class SyncPlayer {
     this.els.volSlider.value = String(this.muted ? 0 : this.volume);
 
     // Build speed menu
-    this.els.speedPopover.innerHTML = ALLOWED_RATES.map(
-      (r) => `<button type="button" class="speed-opt" data-rate="${r}">${r}×</button>`
-    ).join('');
+    this.els.speedPopover.innerHTML =
+      `<div class="menu-head">Playback speed</div>` +
+      ALLOWED_RATES.map(
+        (r) => `<button type="button" class="menu-opt speed-opt" data-rate="${r}"><span>${r}×</span></button>`
+      ).join('');
     this.updateSpeedUI();
+    this.renderQualityMenu();
 
     this.els.speedPopover.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-rate]');
       if (!btn) return;
       const rate = Number(btn.dataset.rate);
-      this.els.speedPopover.hidden = true;
+      this.closeMenus();
       this.cb.onRate(rate);
+    });
+
+    this.els.qualityPopover.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-quality]');
+      if (!btn) return;
+      const q = btn.dataset.quality;
+      this.closeMenus();
+      this.setQuality(q);
     });
 
     this.els.btnSpeed.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.els.speedPopover.hidden = !this.els.speedPopover.hidden;
+      const willOpen = this.els.speedPopover.hidden;
+      this.closeMenus();
+      if (willOpen) this.openMenu(this.els.speedPopover);
     });
 
+    this.els.btnQuality.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = this.els.qualityPopover.hidden;
+      this.closeMenus();
+      if (willOpen) {
+        this.refreshQualities();
+        this.openMenu(this.els.qualityPopover);
+      }
+    });
+
+    this.els.sheetBackdrop?.addEventListener('click', () => this.closeMenus());
+
     document.addEventListener('click', (e) => {
-      if (!e.target.closest('.speed-wrap')) {
-        this.els.speedPopover.hidden = true;
+      if (!e.target.closest('.menu-wrap')) {
+        this.closeMenus();
       }
     });
 
@@ -180,21 +247,39 @@ export class SyncPlayer {
       this.updateVolumeIcon();
     });
 
-    // Shield click = toggle play, double click = fullscreen
+    // Shield tap/click: on touch, first tap reveals controls; double-tap left/right skips 10s
     let clickTimer = null;
-    this.els.shield.addEventListener('click', () => {
+    let lastTapSide = null;
+    this.els.shield.addEventListener('click', (e) => {
       this.hasUserGesture = true;
-      this.revealControls();
+      const isTouch = e.pointerType === 'touch' || window.matchMedia('(pointer: coarse)').matches;
+      const rect = this.els.shield.getBoundingClientRect();
+      const relX = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+      const side = relX < 0.34 ? 'left' : relX > 0.66 ? 'right' : 'center';
+
       if (clickTimer) {
         clearTimeout(clickTimer);
         clickTimer = null;
+        if (isTouch && lastTapSide === side && side !== 'center') {
+          this.skipBy(side === 'left' ? -10 : 10);
+          this.revealControls();
+          return;
+        }
         this.toggleFullscreen();
-      } else {
-        clickTimer = setTimeout(() => {
-          clickTimer = null;
-          this.togglePlay();
-        }, 200);
+        return;
       }
+
+      lastTapSide = side;
+      if (isTouch && this.els.frame.classList.contains('controls-hidden')) {
+        this.revealControls();
+        return;
+      }
+
+      this.revealControls();
+      clickTimer = setTimeout(() => {
+        clickTimer = null;
+        this.togglePlay();
+      }, 210);
     });
 
     // Autoplay unblock button
@@ -216,15 +301,17 @@ export class SyncPlayer {
     // Mouse idle hides controls during playback
     this.els.frame.addEventListener('mousemove', () => this.revealControls());
     this.els.frame.addEventListener('mouseleave', () => {
-      if (this.playback.playing && !this.isDraggingScrub && this.els.speedPopover.hidden) {
+      if (this.playback.playing && !this.isDraggingScrub && !this.hasOpenMenu()) {
         this.els.frame.classList.add('controls-hidden');
       }
     });
 
-    document.addEventListener('fullscreenchange', () => {
-      const isFs = Boolean(document.fullscreenElement);
+    const syncFsIcon = () => {
+      const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
       this.els.btnFullscreen.innerHTML = isFs ? icons.minimize(16) : icons.maximize(16);
-    });
+    };
+    document.addEventListener('fullscreenchange', syncFsIcon);
+    document.addEventListener('webkitfullscreenchange', syncFsIcon);
 
     // Smooth scrub bar interaction
     const calcRatio = (clientX) => {
@@ -315,6 +402,10 @@ export class SyncPlayer {
           }
         },
         onStateChange: (e) => this.handleYTState(e.data),
+        onPlaybackQualityChange: (e) => {
+          this.activeQuality = e.data || '';
+          this.refreshQualities();
+        },
         onError: (e) => this.handleYTError(e.data),
       },
     });
@@ -472,10 +563,13 @@ export class SyncPlayer {
     if (isNewVideo) {
       this.loadedVideoId = this.video.id;
       this.reportedDurationFor = null;
+      this.availableQualities = [];
+      this.activeQuality = '';
       this.nudging = false;
       this.embedError = false;
       this.els.embedError.hidden = true;
       this.els.autoplayPrompt.hidden = true;
+      this.renderQualityMenu();
 
       if (this.playback.playing) {
         this.player.loadVideoById({ videoId: this.video.id, startSeconds: Math.max(0, target) });
@@ -486,8 +580,12 @@ export class SyncPlayer {
       setTimeout(() => {
         try {
           this.player.setPlaybackRate(this.playback.rate);
+          if (this.preferredQuality && this.preferredQuality !== 'auto') {
+            this.applyPreferredQuality();
+          }
+          this.refreshQualities();
         } catch {}
-      }, 250);
+      }, 350);
       this.revealControls();
       return;
     }
@@ -526,6 +624,8 @@ export class SyncPlayer {
       this.els.autoplayPrompt.hidden = true;
       this.reportDurationIfNeeded();
       this.setBuffering(false);
+      this.applyPreferredQuality();
+      this.refreshQualities();
 
       // If room is supposed to be paused, pause back immediately so we don't drift out
       if (!this.playback.playing) {
@@ -725,22 +825,133 @@ export class SyncPlayer {
   }
 
   toggleFullscreen() {
-    if (!document.fullscreenElement) {
-      this.els.frame.requestFullscreen?.().catch(() => {});
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (!fsEl) {
+      if (this.els.frame.requestFullscreen) {
+        this.els.frame.requestFullscreen().catch(() => {});
+      } else if (this.els.frame.webkitRequestFullscreen) {
+        this.els.frame.webkitRequestFullscreen();
+      }
     } else {
-      document.exitFullscreen?.().catch(() => {});
+      if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      } else if (document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+      }
     }
+  }
+
+  hasOpenMenu() {
+    return !this.els.speedPopover.hidden || !this.els.qualityPopover.hidden;
+  }
+
+  openMenu(popoverEl) {
+    popoverEl.hidden = false;
+    this.els.controlsBar.classList.add('menu-open');
+    const isSheet = window.matchMedia('(max-width: 680px)').matches;
+    if (isSheet && this.els.sheetBackdrop) {
+      this.els.sheetBackdrop.hidden = false;
+    }
+    this.els.frame.classList.remove('controls-hidden');
+  }
+
+  closeMenus() {
+    this.els.speedPopover.hidden = true;
+    this.els.qualityPopover.hidden = true;
+    this.els.controlsBar.classList.remove('menu-open');
+    if (this.els.sheetBackdrop) {
+      this.els.sheetBackdrop.hidden = true;
+    }
+  }
+
+  refreshQualities() {
+    if (!this.ready || !this.player) return;
+    try {
+      const levels = this.player.getAvailableQualityLevels?.();
+      if (Array.isArray(levels) && levels.length > 0) {
+        const sorted = QUALITY_ORDER.filter((q) => levels.includes(q));
+        if (!sorted.includes('auto')) sorted.push('auto');
+        this.availableQualities = sorted;
+      }
+      const cur = this.player.getPlaybackQuality?.();
+      if (cur && cur !== 'unknown') {
+        this.activeQuality = cur;
+      }
+    } catch {}
+    this.renderQualityMenu();
+  }
+
+  applyPreferredQuality() {
+    if (!this.ready || !this.player) return;
+    const q = this.preferredQuality || 'auto';
+    try {
+      if (q === 'auto') {
+        this.player.setPlaybackQuality?.('default');
+      } else {
+        this.player.setPlaybackQuality?.(q);
+        this.player.setPlaybackQualityRange?.(q, q);
+      }
+    } catch {}
+  }
+
+  setQuality(level) {
+    if (!QUALITY_ORDER.includes(level)) return;
+    this.preferredQuality = level;
+    localStorage.setItem('matinee.quality', level);
+    this.applyPreferredQuality();
+    this.renderQualityMenu();
+    setTimeout(() => this.refreshQualities(), 650);
+  }
+
+  renderQualityMenu() {
+    const list = this.availableQualities.length > 0 ? this.availableQualities : DEFAULT_QUALITIES;
+    const activeLabel = this.activeQuality && QUALITY_LABELS[this.activeQuality]
+      ? QUALITY_LABELS[this.activeQuality]
+      : '';
+
+    const itemsHtml = list
+      .map((q) => {
+        const label = QUALITY_LABELS[q] || q;
+        const badge = QUALITY_BADGES[q] || '';
+        const isSelected = this.preferredQuality === q;
+        const sub = q === 'auto' && activeLabel && activeLabel !== 'Auto' ? ` (${activeLabel})` : '';
+        return `
+          <button type="button" class="menu-opt quality-opt${isSelected ? ' active' : ''}" data-quality="${q}">
+            <span>${label}${sub}</span>
+            ${badge ? `<span class="q-badge">${badge}</span>` : ''}
+          </button>
+        `;
+      })
+      .join('');
+
+    this.els.qualityPopover.innerHTML =
+      `<div class="menu-head">Video quality</div>` +
+      itemsHtml +
+      `<div class="menu-note">YouTube may adjust based on screen &amp; speed</div>`;
+
+    this.updateQualityUI();
+  }
+
+  updateQualityUI() {
+    let label = 'Auto';
+    if (this.preferredQuality !== 'auto' && QUALITY_LABELS[this.preferredQuality]) {
+      label = QUALITY_LABELS[this.preferredQuality];
+    } else if (this.activeQuality && QUALITY_LABELS[this.activeQuality] && this.activeQuality !== 'auto') {
+      label = QUALITY_LABELS[this.activeQuality];
+    }
+    this.els.btnQuality.textContent = label;
+    this.els.btnQuality.classList.toggle('active', this.preferredQuality !== 'auto');
   }
 
   revealControls() {
     this.els.frame.classList.remove('controls-hidden');
     if (this.controlsIdleTimer) clearTimeout(this.controlsIdleTimer);
-    if (this.playback.playing && !this.isDraggingScrub) {
+    if (this.playback.playing && !this.isDraggingScrub && !this.hasOpenMenu()) {
       this.controlsIdleTimer = setTimeout(() => {
-        if (this.playback.playing && !this.isDraggingScrub && this.els.speedPopover.hidden) {
+        if (this.playback.playing && !this.isDraggingScrub && !this.hasOpenMenu()) {
           this.els.frame.classList.add('controls-hidden');
         }
-      }, 2600);
+      }, 2800);
     }
   }
 
@@ -754,6 +965,7 @@ export class SyncPlayer {
       this.revealControls();
     }
     this.updateSpeedUI();
+    this.updateQualityUI();
     this.updateLoopIcon();
   }
 

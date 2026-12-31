@@ -106,6 +106,7 @@
               placeholder="Search YouTube or paste a link..."
               autocomplete="off"
               spellcheck="false"
+              enterkeyhint="search"
             />
             <kbd class="search-kbd" id="search-kbd">/</kbd>
             <button id="search-clear-btn" class="icon-btn icon-btn-sm" type="button" aria-label="Clear search" hidden></button>
@@ -235,10 +236,10 @@
 
                 <div class="controls-row">
                   <div class="controls-left">
-                    <button id="ctrl-prev" class="ctrl-btn" type="button" title="Previous / Restart" aria-label="Previous video"></button>
-                    <button id="ctrl-back10" class="ctrl-btn" type="button" title="Back 10s (←)" aria-label="Rewind 10 seconds"></button>
+                    <button id="ctrl-prev" class="ctrl-btn ctrl-hide-xs" type="button" title="Previous / Restart" aria-label="Previous video"></button>
+                    <button id="ctrl-back10" class="ctrl-btn ctrl-hide-xs" type="button" title="Back 10s (←)" aria-label="Rewind 10 seconds"></button>
                     <button id="ctrl-play" class="ctrl-btn ctrl-btn-play" type="button" title="Play / Pause (Space)" aria-label="Play"></button>
-                    <button id="ctrl-fwd10" class="ctrl-btn" type="button" title="Forward 10s (→)" aria-label="Forward 10 seconds"></button>
+                    <button id="ctrl-fwd10" class="ctrl-btn ctrl-hide-xs" type="button" title="Forward 10s (→)" aria-label="Forward 10 seconds"></button>
                     <button id="ctrl-next" class="ctrl-btn" type="button" title="Next in queue (N)" aria-label="Next video"></button>
 
                     <div class="volume-wrap">
@@ -254,13 +255,17 @@
                   </div>
 
                   <div class="controls-right">
-                    <div class="speed-wrap">
-                      <button id="ctrl-speed" class="ctrl-btn ctrl-btn-text" type="button" title="Playback speed">1×</button>
-                      <div id="speed-popover" class="popover speed-popover" hidden></div>
+                    <div class="menu-wrap quality-wrap">
+                      <button id="ctrl-quality" class="ctrl-btn ctrl-btn-text" type="button" title="Video quality" aria-label="Video quality">Auto</button>
+                      <div id="quality-popover" class="popover menu-popover quality-popover" hidden></div>
+                    </div>
+                    <div class="menu-wrap speed-wrap">
+                      <button id="ctrl-speed" class="ctrl-btn ctrl-btn-text" type="button" title="Playback speed" aria-label="Playback speed">1×</button>
+                      <div id="speed-popover" class="popover menu-popover speed-popover" hidden></div>
                     </div>
                     <button id="ctrl-loop" class="ctrl-btn" type="button" title="Loop off" aria-label="Toggle loop mode"></button>
-                    <button id="ctrl-cc" class="ctrl-btn" type="button" title="Subtitles / captions" aria-label="Toggle captions"></button>
-                    <button id="ctrl-theater" class="ctrl-btn" type="button" title="Theater mode (T)" aria-label="Theater mode"></button>
+                    <button id="ctrl-cc" class="ctrl-btn ctrl-hide-xs" type="button" title="Subtitles / captions" aria-label="Toggle captions"></button>
+                    <button id="ctrl-theater" class="ctrl-btn ctrl-hide-md" type="button" title="Theater mode (T)" aria-label="Theater mode"></button>
                     <button id="ctrl-fullscreen" class="ctrl-btn" type="button" title="Fullscreen (F)" aria-label="Fullscreen"></button>
                   </div>
                 </div>
@@ -324,6 +329,7 @@
                 class="chat-input"
                 placeholder="Say something..."
                 maxlength="500"
+                enterkeyhint="send"
               />
               <button type="submit" class="btn btn-primary btn-sm" id="chat-send-btn">Send</button>
             </form>
@@ -377,6 +383,9 @@
         </div>
       </div>
     </div>
+
+    <!-- Mobile bottom-sheet backdrop -->
+    <div id="sheet-backdrop" class="sheet-backdrop" hidden></div>
 
     <!-- Subtle toast container -->
     <div id="toast-root" class="toast-root" aria-live="polite"></div>

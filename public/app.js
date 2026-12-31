@@ -1072,6 +1072,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     els.shortcutsModal.hidden = true;
     els.settingsPopover.hidden = true;
+    player.closeMenus();
     closeSearchDropdown();
     return;
   }
