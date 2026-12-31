@@ -1,5 +1,5 @@
-import { icons } from './icons.js?v=5';
-import { SyncPlayer, formatTime } from './player.js?v=5';
+import { icons } from './icons.js?v=6';
+import { SyncPlayer, formatTime } from './player.js?v=6';
 
 const NAME_KEY = 'matinee.name';
 const RECENT_KEY = 'matinee.recentRooms';
@@ -1137,6 +1137,7 @@ document.addEventListener('keydown', (e) => {
     els.shortcutsModal.hidden = true;
     closeSettings();
     player.closeMenus();
+    player.exitPseudoFullscreen();
     closeMobileSearch();
     return;
   }

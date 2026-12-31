@@ -956,21 +956,77 @@ export class SyncPlayer {
     this.els.btnTheater.classList.toggle('active', this.theater);
   }
 
+  isInFullscreen() {
+    return Boolean(
+      document.fullscreenElement ||
+        document.webkitFullscreenElement ||
+        this.els.frame.classList.contains('pseudo-fullscreen')
+    );
+  }
+
+  enterPseudoFullscreen() {
+    this.els.frame.classList.add('pseudo-fullscreen');
+    document.body.classList.add('player-fs-lock');
+    this.els.btnFullscreen.innerHTML = icons.minimize(16);
+    this.els.btnFullscreen.setAttribute('aria-label', 'Exit fullscreen');
+    this.revealControls();
+  }
+
+  exitPseudoFullscreen() {
+    if (!this.els.frame.classList.contains('pseudo-fullscreen')) return;
+    this.els.frame.classList.remove('pseudo-fullscreen');
+    document.body.classList.remove('player-fs-lock');
+    this.els.btnFullscreen.innerHTML = icons.maximize(16);
+    this.els.btnFullscreen.setAttribute('aria-label', 'Fullscreen');
+    try {
+      screen.orientation?.unlock?.();
+    } catch {}
+  }
+
   toggleFullscreen() {
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-    if (!fsEl) {
-      if (this.els.frame.requestFullscreen) {
-        this.els.frame.requestFullscreen().catch(() => {});
-      } else if (this.els.frame.webkitRequestFullscreen) {
-        this.els.frame.webkitRequestFullscreen();
-      }
-    } else {
+    const isPseudo = this.els.frame.classList.contains('pseudo-fullscreen');
+
+    if (fsEl) {
       if (document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       } else if (document.webkitExitFullscreen) {
         document.webkitExitFullscreen();
       }
+      try {
+        screen.orientation?.unlock?.();
+      } catch {}
+      return;
     }
+
+    if (isPseudo) {
+      this.exitPseudoFullscreen();
+      return;
+    }
+
+    // Try native Fullscreen API first; fall back to full-viewport CSS fullscreen
+    // (essential on iOS Safari where div.requestFullscreen does not exist).
+    const tryNative = this.els.frame.requestFullscreen || this.els.frame.webkitRequestFullscreen;
+    if (typeof tryNative === 'function') {
+      try {
+        const res = tryNative.call(this.els.frame);
+        if (res && typeof res.then === 'function') {
+          res
+            .then(() => {
+              try {
+                screen.orientation?.lock?.('landscape')?.catch?.(() => {});
+              } catch {}
+            })
+            .catch(() => this.enterPseudoFullscreen());
+        }
+        return;
+      } catch {
+        this.enterPseudoFullscreen();
+        return;
+      }
+    }
+
+    this.enterPseudoFullscreen();
   }
 
   hasOpenMenu() {
