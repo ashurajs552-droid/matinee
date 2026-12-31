@@ -31,7 +31,14 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '64kb' }));
 app.use(
   express.static(path.join(__dirname, 'public'), {
-    maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0,
+    maxAge: 0,
+    etag: true,
+    setHeaders: (res, filePath) => {
+      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+      if (/\.(html|js|css)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      }
+    },
   })
 );
 
@@ -101,6 +108,7 @@ app.get('/api/video', async (req, res) => {
 
 // Direct room URL support: /482913 or /room/482913
 app.get(['/:code(\\d{6})', '/room/:code(\\d{6})'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
