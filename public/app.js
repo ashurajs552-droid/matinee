@@ -1,6 +1,6 @@
-import { icons } from './icons.js?v=11';
-import { SyncPlayer, formatTime, formatBytes } from './player.js?v=11';
-import { VoiceChat } from './voice.js?v=11';
+import { icons } from './icons.js?v=12';
+import { SyncPlayer, formatTime, formatBytes } from './player.js?v=12';
+import { VoiceChat } from './voice.js?v=12';
 
 const NAME_KEY = 'matinee.name';
 const RECENT_KEY = 'matinee.recentRooms';
@@ -95,6 +95,10 @@ const els = {
   localPickBtn: $('local-pick-btn'),
   localSubBtn: $('local-sub-btn'),
   localSwapBtn: $('local-swap-btn'),
+  uploadBar: $('upload-bar'),
+  uploadBarText: $('upload-bar-text'),
+  uploadFill: $('upload-fill'),
+  uploadCancelBtn: $('upload-cancel-btn'),
   reactionsLayer: $('reactions-layer'),
 
   nowTitle: $('now-title'),
@@ -702,6 +706,9 @@ function handleServerMessage(msg) {
       if (state.video && msg.video?.id === state.video.id) {
         state.video = msg.video;
         renderNowPlaying();
+        if (msg.video.subtitleUrl) {
+          player.applySubtitleUrl(msg.video.subtitleUrl, msg.video.subtitleName || 'Subtitles');
+        }
       }
       break;
     }
@@ -758,13 +765,121 @@ function handleServerMessage(msg) {
   }
 }
 
-// --- Local Device Video & Subtitles ---
+// --- Local Device Video & Subtitles (auto-shared to room via HTTP Range streaming) ---
 let localPickMode = 'broadcast'; // 'broadcast' | 'match'
+let activeUploadXhr = null;
 
 function openLocalFilePicker(mode = 'broadcast') {
   localPickMode = mode;
   els.localFileInput.value = '';
   els.localFileInput.click();
+}
+
+function hideUploadBar() {
+  activeUploadXhr = null;
+  if (els.uploadBar) els.uploadBar.hidden = true;
+  if (els.uploadFill) els.uploadFill.style.width = '0%';
+}
+
+function uploadVideoToRoom(file, localId) {
+  if (!state.code) return;
+  if (activeUploadXhr) {
+    try {
+      activeUploadXhr.abort();
+    } catch {}
+  }
+
+  const xhr = new XMLHttpRequest();
+  activeUploadXhr = xhr;
+  const url = `/api/rooms/${encodeURIComponent(state.code)}/upload?name=${encodeURIComponent(file.name)}&type=${encodeURIComponent(file.type || 'video/mp4')}`;
+
+  els.uploadBar.hidden = false;
+  els.uploadFill.style.width = '0%';
+  els.uploadBarText.textContent = `Sharing "${file.name}" to room… 0%`;
+
+  xhr.upload.onprogress = (e) => {
+    if (!e.lengthComputable || activeUploadXhr !== xhr) return;
+    const pct = Math.min(99, Math.round((e.loaded / e.total) * 100));
+    els.uploadFill.style.width = `${pct}%`;
+    els.uploadBarText.textContent = `Sharing "${file.name}"… ${pct}% (${formatBytes(e.loaded)} / ${formatBytes(e.total)})`;
+  };
+
+  xhr.onload = () => {
+    if (activeUploadXhr !== xhr) return;
+    hideUploadBar();
+    if (xhr.status >= 200 && xhr.status < 300) {
+      try {
+        const data = JSON.parse(xhr.responseText);
+        const sharedVideo = {
+          source: 'shared',
+          id: data.id,
+          localId,
+          streamUrl: data.url,
+          title: file.name,
+          fileName: data.fileName || file.name,
+          fileSize: data.size || file.size,
+          channel: 'Shared from device',
+          duration: state.video?.duration || '',
+          durationSec: player.getDuration() || state.video?.durationSec || 0,
+          thumbnail: '',
+          isLive: false,
+        };
+        // Promote seamlessly without reloading the uploader's local player
+        const currentTime = player.safeCurrentTime();
+        const wasPlaying = player.playback.playing;
+        sendWS({ type: 'video:load', video: sharedVideo, autoplay: wasPlaying });
+        if (currentTime > 1) {
+          setTimeout(() => sendWS({ type: 'playback:seek', time: currentTime, playing: wasPlaying }), 120);
+        }
+        toast('Video ready — everyone in the room can watch now');
+      } catch {}
+    } else {
+      let msg = 'Could not upload video — others can pick the same file locally';
+      try {
+        const errData = JSON.parse(xhr.responseText);
+        if (errData?.error) msg = `${errData.error} — others can pick the same file locally`;
+      } catch {}
+      toast(msg, 'error');
+    }
+  };
+
+  xhr.onerror = () => {
+    if (activeUploadXhr !== xhr) return;
+    hideUploadBar();
+    toast('Upload failed — others can pick the same file locally', 'error');
+  };
+
+  xhr.onabort = () => {
+    if (activeUploadXhr === xhr) hideUploadBar();
+  };
+
+  xhr.open('POST', url, true);
+  xhr.setRequestHeader('Content-Type', file.type || 'video/mp4');
+  xhr.send(file);
+}
+
+els.uploadCancelBtn?.addEventListener('click', () => {
+  if (activeUploadXhr) {
+    activeUploadXhr.abort();
+    toast('Upload cancelled — playing locally');
+  }
+});
+
+async function uploadAndApplySubtitle(file) {
+  await player.loadSubtitleFile(file);
+  if (state.code && (state.video?.source === 'shared' || state.video?.source === 'local')) {
+    try {
+      const text = await file.text();
+      await fetch(`/api/rooms/${encodeURIComponent(state.code)}/subtitle?name=${encodeURIComponent(file.name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        body: text,
+      });
+      toast(`Shared subtitles: ${file.name}`);
+      return;
+    } catch {}
+  }
+  toast(`Subtitles loaded: ${file.name}`);
 }
 
 function handleSelectedVideoFile(file) {
@@ -787,9 +902,10 @@ function handleSelectedVideoFile(file) {
     thumbnail: '',
     isLive: false,
   };
+  // Start playing immediately on uploader's device while streaming upload runs in background
   sendWS({ type: 'video:load', video, autoplay: true });
   closeMobileSearch();
-  toast(`Playing "${file.name}" from device`);
+  uploadVideoToRoom(file, reg.id);
 }
 
 els.searchLocalBtn.addEventListener('click', (e) => {
@@ -815,8 +931,7 @@ els.localFileInput.addEventListener('change', () => {
 els.localSubInput.addEventListener('change', async () => {
   const file = els.localSubInput.files?.[0];
   if (!file) return;
-  await player.loadSubtitleFile(file);
-  toast(`Subtitles loaded: ${file.name}`);
+  await uploadAndApplySubtitle(file);
 });
 
 // Drag & drop local video or subtitle directly onto the player
@@ -834,8 +949,7 @@ if (frameEl) {
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
     if (/\.(srt|vtt)$/i.test(file.name)) {
-      await player.loadSubtitleFile(file);
-      toast(`Subtitles loaded: ${file.name}`);
+      await uploadAndApplySubtitle(file);
     } else if (file.type.startsWith('video/') || /\.(mp4|mkv|webm|mov|m4v)$/i.test(file.name)) {
       localPickMode = state.video?.source === 'local' && !player.localHasFile ? 'match' : 'broadcast';
       handleSelectedVideoFile(file);
@@ -858,10 +972,10 @@ function renderNowPlaying() {
     return;
   }
 
-  const isLocal = v.source === 'local';
+  const isFile = v.source === 'local' || v.source === 'shared';
   els.nowTitle.textContent = v.title;
-  els.nowChannel.textContent = isLocal
-    ? `Local file${v.fileSize ? ` · ${formatBytes(v.fileSize)}` : ''}`
+  els.nowChannel.textContent = isFile
+    ? `${v.source === 'shared' ? 'Shared video' : 'Local file'}${v.fileSize ? ` · ${formatBytes(v.fileSize)}` : ''}`
     : v.channel || 'YouTube';
   if (v.addedBy) {
     els.nowDot.hidden = false;
@@ -872,7 +986,7 @@ function renderNowPlaying() {
     els.nowAddedBy.hidden = true;
   }
   els.nowLiveDot.hidden = false;
-  if (isLocal) {
+  if (isFile) {
     els.nowYtLink.hidden = true;
     els.localSubBtn.hidden = false;
     els.localSwapBtn.hidden = false;
@@ -957,8 +1071,8 @@ function renderQueue() {
     .map(
       (item, idx) => `
       <div class="queue-item" data-qid="${escapeHtml(item.queueId)}">
-        <div class="queue-thumb${item.source === 'local' ? ' queue-local-thumb' : ''}" data-action="play">
-          ${item.source === 'local' ? icons.folder(18) : `<img src="${escapeHtml(item.thumbnail)}" alt="" loading="lazy" />`}
+        <div class="queue-thumb${item.source === 'local' || item.source === 'shared' ? ' queue-local-thumb' : ''}" data-action="play">
+          ${item.source === 'local' || item.source === 'shared' ? icons.folder(18) : `<img src="${escapeHtml(item.thumbnail)}" alt="" loading="lazy" />`}
           ${item.duration ? `<span class="thumb-dur${item.isLive ? ' live' : ''}">${escapeHtml(item.duration)}</span>` : ''}
         </div>
         <div class="queue-meta">

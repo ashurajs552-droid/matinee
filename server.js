@@ -16,12 +16,14 @@ const {
   getSuggestions,
   getVideoMeta,
 } = require('./lib/youtube');
+const { UploadStore, MAX_UPLOAD_MB } = require('./lib/uploads');
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 const rooms = new RoomManager();
+const uploads = new UploadStore();
 
 app.disable('x-powered-by');
 app.use((req, res, next) => {
@@ -50,7 +52,7 @@ app.use('/api', (req, res, next) => {
 });
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, rooms: rooms.rooms.size });
+  res.json({ ok: true, rooms: rooms.rooms.size, maxUploadMB: MAX_UPLOAD_MB });
 });
 
 app.post('/api/rooms', (req, res) => {
@@ -109,6 +111,60 @@ app.get('/api/video', async (req, res) => {
   if (!id) return res.status(400).json({ error: 'Invalid YouTube link or video ID' });
   const meta = await getVideoMeta(id);
   res.json({ video: meta });
+});
+
+// Stream raw binary video straight to temp disk so other viewers watch without having the file
+app.post('/api/rooms/:code/upload', async (req, res) => {
+  const room = rooms.getRoom(req.params.code);
+  if (!room) return res.status(404).json({ error: 'Room not found' });
+
+  try {
+    const entry = await uploads.saveVideoStream(req, {
+      roomCode: room.code,
+      fileName: String(req.query.name || 'video.mp4'),
+      contentType: String(req.headers['content-type'] || req.query.type || ''),
+    });
+    res.status(201).json({
+      id: entry.id,
+      url: `/api/media/${entry.id}`,
+      fileName: entry.fileName,
+      size: entry.size,
+      mimeType: entry.mimeType,
+    });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || 'Upload failed' });
+  }
+});
+
+// Upload and convert .srt/.vtt subtitle file so everyone in the room gets it automatically
+app.post('/api/rooms/:code/subtitle', express.text({ type: '*/*', limit: '5mb' }), (req, res) => {
+  const room = rooms.getRoom(req.params.code);
+  if (!room) return res.status(404).json({ error: 'Room not found' });
+
+  try {
+    const entry = uploads.saveSubtitleText({
+      roomCode: room.code,
+      fileName: String(req.query.name || 'subtitles.vtt'),
+      text: typeof req.body === 'string' ? req.body : '',
+    });
+    const url = `/api/media/${entry.id}`;
+    if (room.video && (room.video.source === 'shared' || room.video.source === 'local')) {
+      room.video.subtitleUrl = url;
+      room.video.subtitleName = entry.fileName;
+      rooms.broadcast(room, { type: 'video:meta', video: room.video });
+      rooms.schedulePersist();
+    }
+    res.status(201).json({ id: entry.id, url, fileName: entry.fileName });
+  } catch (err) {
+    res.status(err.status || 400).json({ error: err.message || 'Subtitle upload failed' });
+  }
+});
+
+// Serve uploaded videos with HTTP 206 byte-range support (required by Safari & smooth scrubbing)
+app.get('/api/media/:id', (req, res) => {
+  const entry = uploads.get(req.params.id);
+  if (!entry) return res.status(404).json({ error: 'Media not found or expired' });
+  uploads.serve(req, res, entry);
 });
 
 // Direct room URL support: /482913 or /room/482913

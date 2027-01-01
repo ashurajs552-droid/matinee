@@ -636,7 +636,7 @@ export class SyncPlayer {
   }
 
   isLocal() {
-    return this.video?.source === 'local';
+    return this.video?.source === 'local' || this.video?.source === 'shared';
   }
 
   initLocalVideo() {
@@ -748,12 +748,34 @@ export class SyncPlayer {
     return true;
   }
 
+  applySubtitleUrl(url, label = 'Subtitles') {
+    if (!url || !this.els.localVideo || this.appliedSubUrl === url) return;
+    this.appliedSubUrl = url;
+    this.els.localVideo.querySelectorAll('track').forEach((t) => t.remove());
+    const track = document.createElement('track');
+    track.kind = 'subtitles';
+    track.label = String(label).slice(0, 24);
+    track.srclang = 'en';
+    track.src = url;
+    track.default = true;
+    this.els.localVideo.appendChild(track);
+    this.captionsOn = true;
+    this.els.btnCC.classList.add('active');
+    setTimeout(() => {
+      const tracks = this.els.localVideo.textTracks;
+      if (tracks && tracks[0]) tracks[0].mode = 'showing';
+    }, 60);
+  }
+
   syncLocalPlayback(initial = false) {
     const vid = this.els.localVideo;
     if (!vid || !this.isLocal() || !this.video) return;
 
-    const entry = this.localFiles.get(this.video.id);
-    if (!entry) {
+    const localKey = this.video.localId || this.video.id;
+    const entry = this.localFiles.get(localKey) || this.localFiles.get(this.video.id);
+    const streamSrc = entry?.url || (this.video.source === 'shared' ? this.video.streamUrl : '');
+
+    if (!streamSrc) {
       this.localHasFile = false;
       this.loadedLocalId = null;
       vid.pause();
@@ -780,15 +802,25 @@ export class SyncPlayer {
     this.els.shield.hidden = this.useNativeControls;
     if (this.els.iosRoomBar) this.els.iosRoomBar.hidden = !this.useNativeControls;
 
-    if (this.loadedLocalId !== this.video.id) {
-      this.loadedLocalId = this.video.id;
+    // Avoid reloading when the uploader promotes their already-playing local file to shared
+    const sameStream = this.loadedLocalId === localKey || (this.loadedLocalId === this.video.id);
+    if (!sameStream) {
+      this.loadedLocalId = localKey;
+      this.appliedSubUrl = null;
       this.reportedDurationFor = null;
       this.suppressNativeUntil = Date.now() + 1200;
-      vid.src = entry.url;
+      vid.src = streamSrc;
       vid.load();
       this.applyLocalVolume();
+      if (this.video.subtitleUrl) {
+        this.applySubtitleUrl(this.video.subtitleUrl, this.video.subtitleName || 'Subtitles');
+      }
       this.revealControls();
       return;
+    }
+
+    if (this.video.subtitleUrl && this.appliedSubUrl !== this.video.subtitleUrl) {
+      this.applySubtitleUrl(this.video.subtitleUrl, this.video.subtitleName || 'Subtitles');
     }
 
     const target = this.getTargetTime();
