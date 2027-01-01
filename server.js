@@ -522,6 +522,67 @@ wss.on('connection', (ws) => {
         break;
       }
 
+      case 'voice:join': {
+        if (user.inVoice) return;
+        user.inVoice = true;
+        user.muted = Boolean(msg.muted);
+        const existingPeers = Array.from(room.users.values())
+          .filter((u) => u.inVoice && u.id !== user.id)
+          .map((u) => ({ id: u.id, name: u.name }));
+        send(ws, { type: 'voice:peers', peers: existingPeers });
+        rooms.broadcast(room, {
+          type: 'room:users',
+          users: rooms.serializeUsers(room),
+          hostId: room.hostId,
+        });
+        rooms.broadcast(
+          room,
+          { type: 'voice:peer-joined', peerId: user.id, name: user.name },
+          user.id
+        );
+        sendNotice(room, `${user.name} joined voice`);
+        break;
+      }
+
+      case 'voice:leave': {
+        if (!user.inVoice) return;
+        user.inVoice = false;
+        user.muted = false;
+        rooms.broadcast(room, {
+          type: 'room:users',
+          users: rooms.serializeUsers(room),
+          hostId: room.hostId,
+        });
+        rooms.broadcast(room, { type: 'voice:peer-left', peerId: user.id }, user.id);
+        break;
+      }
+
+      case 'voice:mute': {
+        if (!user.inVoice) return;
+        const muted = Boolean(msg.muted);
+        if (user.muted !== muted) {
+          user.muted = muted;
+          rooms.broadcast(room, {
+            type: 'room:users',
+            users: rooms.serializeUsers(room),
+            hostId: room.hostId,
+          });
+        }
+        break;
+      }
+
+      case 'voice:signal': {
+        if (!user.inVoice || typeof msg.targetId !== 'string' || !msg.signal) return;
+        const target = room.users.get(msg.targetId);
+        if (!target || !target.inVoice || target.id === user.id) return;
+        send(target.ws, {
+          type: 'voice:signal',
+          fromId: user.id,
+          signal: msg.signal,
+        });
+        break;
+      }
+
       default:
         break;
     }
@@ -530,12 +591,16 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     if (!currentRoom || !currentUser) return;
     const room = currentRoom;
+    const wasInVoice = Boolean(currentUser.inVoice);
     const outcome = rooms.removeUser(room, currentUser.id);
     currentRoom = null;
     currentUser = null;
     if (!outcome) return;
 
     if (room.users.size > 0) {
+      if (wasInVoice) {
+        rooms.broadcast(room, { type: 'voice:peer-left', peerId: outcome.user.id });
+      }
       rooms.broadcast(room, {
         type: 'room:users',
         users: rooms.serializeUsers(room),

@@ -111,6 +111,9 @@ export class SyncPlayer {
     this.triedNoCookieFor = null;
     this.useNoCookie = false;
     this.lastHardSeekAt = 0;
+    this.lastAutoSeekAt = 0;
+    this.driftStrikeCount = 0;
+    this.appliedQualityFor = null;
     this.suppressNativeUntil = 0;
     this.lastNativeSample = null;
     // On iPhone/iPod, only YouTube's native player controls can open iOS AVPlayer fullscreen
@@ -709,6 +712,8 @@ export class SyncPlayer {
       this.reportedDurationFor = null;
       this.availableQualities = [];
       this.activeQuality = '';
+      this.appliedQualityFor = null;
+      this.driftStrikeCount = 0;
       this.nudging = false;
       this.embedError = false;
       this.els.embedError.hidden = true;
@@ -726,23 +731,26 @@ export class SyncPlayer {
       setTimeout(() => {
         try {
           this.player.setPlaybackRate(this.playback.rate);
-          if (this.preferredQuality && this.preferredQuality !== 'auto') {
+          if (this.preferredQuality && this.preferredQuality !== 'auto' && this.appliedQualityFor !== this.video?.id) {
+            this.appliedQualityFor = this.video?.id || null;
             this.applyPreferredQuality();
           }
           this.refreshQualities();
         } catch {}
-      }, 350);
+      }, 450);
       this.revealControls();
       return;
     }
 
     this.suppressNativeUntil = Date.now() + 1100;
-    if (initial || Math.abs(this.safeCurrentTime() - target) > 1.0) {
+    if (initial || Math.abs(this.safeCurrentTime() - target) > 1.5) {
       this.hardSeek(target);
     }
 
     try {
-      this.player.setPlaybackRate(this.playback.rate);
+      if (this.player.getPlaybackRate?.() !== this.playback.rate) {
+        this.player.setPlaybackRate(this.playback.rate);
+      }
     } catch {}
 
     if (this.playback.playing) {
@@ -756,8 +764,9 @@ export class SyncPlayer {
   hardSeek(target) {
     if (!this.ready || !this.player) return;
     this.lastHardSeekAt = Date.now();
-    this.suppressNativeUntil = Date.now() + 1000;
+    this.suppressNativeUntil = Date.now() + 1200;
     this.lastNativeSample = null;
+    this.driftStrikeCount = 0;
     this.nudging = false;
     try {
       this.player.seekTo(Math.max(0, target), true);
@@ -774,8 +783,14 @@ export class SyncPlayer {
       this.els.autoplayPrompt.hidden = true;
       this.reportDurationIfNeeded();
       this.setBuffering(false);
-      this.applyPreferredQuality();
-      this.refreshQualities();
+      // Apply quality preference ONCE per video so resuming from buffer never resets the stream
+      if (this.appliedQualityFor !== this.video.id) {
+        this.appliedQualityFor = this.video.id;
+        if (this.preferredQuality && this.preferredQuality !== 'auto') {
+          this.applyPreferredQuality();
+        }
+        this.refreshQualities();
+      }
 
       if (userDriven) {
         const cur = this.safeCurrentTime();
@@ -898,61 +913,75 @@ export class SyncPlayer {
     }
   }
 
-  // --- Drift Correction & UI Progress Loops ---
+  // --- Smooth Progress & Drift Correction Loops ---
   startLoops() {
-    // Smooth UI scrub & clock display update
+    // Lightweight UI scrub & clock display update (350ms reduces mobile postMessage overhead)
+    let lastShownSec = -1;
     setInterval(() => {
-      if (!this.video || this.isDraggingScrub) return;
+      if (!this.video || this.isDraggingScrub || this.useNativeControls) return;
       const dur = this.getDuration();
       const cur = this.ready && !this.embedError
         ? this.safeCurrentTime()
         : this.getTargetTime();
 
       if (this.video.isLive) {
-        this.els.timeCurrent.textContent = 'LIVE';
-        this.els.timeDuration.textContent = '';
-        this.els.scrubProgress.style.width = '100%';
+        if (lastShownSec !== -2) {
+          lastShownSec = -2;
+          this.els.timeCurrent.textContent = 'LIVE';
+          this.els.timeDuration.textContent = '';
+          this.els.scrubProgress.style.width = '100%';
+        }
         return;
       }
 
-      this.els.timeCurrent.textContent = formatTime(cur);
-      this.els.timeDuration.textContent = formatTime(dur);
+      const secInt = Math.floor(cur);
+      if (this.playback.playing || secInt !== lastShownSec) {
+        lastShownSec = secInt;
+        this.els.timeCurrent.textContent = formatTime(cur);
+        this.els.timeDuration.textContent = formatTime(dur);
 
-      if (dur > 0) {
-        const pct = Math.max(0, Math.min(100, (cur / dur) * 100));
-        this.els.scrubProgress.style.width = `${pct}%`;
-        this.els.scrubWrap.setAttribute('aria-valuenow', String(Math.round(pct)));
-      } else {
-        this.els.scrubProgress.style.width = '0%';
+        if (dur > 0) {
+          const pct = Math.max(0, Math.min(100, (cur / dur) * 100));
+          this.els.scrubProgress.style.width = `${pct}%`;
+          this.els.scrubWrap.setAttribute('aria-valuenow', String(Math.round(pct)));
+        } else {
+          this.els.scrubProgress.style.width = '0%';
+        }
       }
 
       if (this.ready && this.player?.getVideoLoadedFraction) {
         const buf = Math.max(0, Math.min(100, this.player.getVideoLoadedFraction() * 100));
         this.els.scrubBuffer.style.width = `${buf}%`;
       }
-    }, 200);
+    }, 350);
 
-    // Gentle drift correction every 750ms
+    // Smooth drift guard (every 1250ms):
+    // YouTube only supports discrete speeds (0.25..2 by 0.25 steps), so we NEVER
+    // hammer invalid 1.05x/0.95x rates that cause audio/video resets and freezes.
     setInterval(() => {
       if (!this.video || !this.ready || !this.player || !this.playback.playing || this.embedError) return;
       if (this.video.isLive) return;
-      if (Date.now() - this.lastHardSeekAt < 1200) return;
+      const now = Date.now();
+      if (now - this.lastHardSeekAt < 2500) return;
 
       const st = this.player.getPlayerState?.();
-      if (st !== window.YT?.PlayerState?.PLAYING) return;
+      if (st !== window.YT?.PlayerState?.PLAYING) {
+        this.driftStrikeCount = 0;
+        return;
+      }
 
       const target = this.getTargetTime();
       const actual = this.safeCurrentTime();
-      const now = Date.now();
 
       if (this.useNativeControls && now >= this.suppressNativeUntil) {
         if (this.lastNativeSample) {
           const dt = (now - this.lastNativeSample.at) / 1000;
           const expectedDelta = dt * this.playback.rate;
           const actualDelta = actual - this.lastNativeSample.time;
-          if (Math.abs(actualDelta - expectedDelta) > 3.0) {
+          if (Math.abs(actualDelta - expectedDelta) > 3.5) {
             this.suppressNativeUntil = now + 900;
             this.lastNativeSample = { time: actual, at: now };
+            this.driftStrikeCount = 0;
             this.cb.onSeek(actual);
             return;
           }
@@ -960,28 +989,20 @@ export class SyncPlayer {
         this.lastNativeSample = { time: actual, at: now };
       }
 
-      const diff = target - actual; // positive = we are behind room
-      const absDiff = Math.abs(diff);
+      const absDiff = Math.abs(target - actual);
 
-      if (absDiff > 1.35) {
-        this.hardSeek(target);
-      } else if (absDiff > 0.28) {
-        // Gentle tempo nudge to glide back into exact sync with zero stutter
-        const nudge = diff > 0 ? 0.05 : -0.05;
-        const nudgedRate = Math.max(0.25, Math.min(2, Number((this.playback.rate + nudge).toFixed(2))));
-        if (!this.nudging || this.player.getPlaybackRate?.() !== nudgedRate) {
-          this.nudging = true;
-          try {
-            this.player.setPlaybackRate(nudgedRate);
-          } catch {}
+      if (absDiff > 2.5) {
+        this.driftStrikeCount++;
+        // Require 2 consecutive checks > 2.5s AND a 5s cooldown so transient jitter never stops playback
+        if (this.driftStrikeCount >= 2 && now - this.lastAutoSeekAt > 5000) {
+          this.lastAutoSeekAt = now;
+          this.driftStrikeCount = 0;
+          this.hardSeek(target);
         }
-      } else if (this.nudging && absDiff < 0.14) {
-        this.nudging = false;
-        try {
-          this.player.setPlaybackRate(this.playback.rate);
-        } catch {}
+      } else {
+        this.driftStrikeCount = 0;
       }
-    }, 750);
+    }, 1250);
   }
 
   // --- User Control Triggers ---

@@ -20,7 +20,7 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='4' width='20' height='16' rx='3' fill='%231c1b19' stroke='%23f0ede6' stroke-width='1.5'/%3E%3Cpolygon points='10,8.5 16,12 10,15.5' fill='%23d96b43'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="/styles.css?v=8" />
+    <link rel="stylesheet" href="/styles.css?v=9" />
   </head>
   <body>
     <!-- Landing View -->
@@ -133,6 +133,8 @@
             </button>
             <button id="copy-link-btn" class="icon-btn" type="button" title="Copy invite link" aria-label="Copy invite link"></button>
           </div>
+
+          <button id="voice-topbar-btn" class="icon-btn voice-btn" type="button" title="Join voice chat" aria-label="Voice chat"></button>
 
           <button id="mobile-search-btn" class="icon-btn mobile-search-btn" type="button" title="Search YouTube" aria-label="Search YouTube"></button>
 
@@ -378,6 +380,16 @@
                 <button id="sidebar-copy-link" class="btn btn-primary btn-sm" type="button">Copy invite link</button>
               </div>
             </div>
+            <div class="voice-card" id="voice-card">
+              <div class="voice-card-info">
+                <span class="voice-card-title">Voice chat</span>
+                <span class="voice-card-sub" id="voice-status-text">Not connected</span>
+              </div>
+              <div class="voice-card-actions">
+                <button id="voice-mute-btn" class="btn btn-secondary btn-sm" type="button" hidden>Mute</button>
+                <button id="voice-toggle-btn" class="btn btn-primary btn-sm" type="button">Join voice</button>
+              </div>
+            </div>
             <div id="people-list" class="people-list"></div>
           </div>
         </aside>
@@ -396,7 +408,8 @@
           <div><kbd>←</kbd> / <kbd>J</kbd></div><span>Rewind 10 seconds</span>
           <div><kbd>→</kbd> / <kbd>L</kbd></div><span>Skip forward 10 seconds</span>
           <div><kbd>N</kbd></div><span>Play next in queue</span>
-          <div><kbd>M</kbd></div><span>Mute or unmute (local)</span>
+          <div><kbd>V</kbd></div><span>Mute or unmute mic (in voice)</span>
+          <div><kbd>M</kbd></div><span>Mute or unmute video (local)</span>
           <div><kbd>F</kbd></div><span>Toggle fullscreen</span>
           <div><kbd>T</kbd></div><span>Toggle theater mode</span>
           <div><kbd>/</kbd></div><span>Focus YouTube search</span>
@@ -411,6 +424,6 @@
     <!-- Subtle toast container -->
     <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=8"></script>
+    <script type="module" src="/app.js?v=9"></script>
   </body>
 </html>

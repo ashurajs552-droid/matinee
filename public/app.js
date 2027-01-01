@@ -1,5 +1,6 @@
-import { icons } from './icons.js?v=8';
-import { SyncPlayer, formatTime } from './player.js?v=8';
+import { icons } from './icons.js?v=9';
+import { SyncPlayer, formatTime } from './player.js?v=9';
+import { VoiceChat } from './voice.js?v=9';
 
 const NAME_KEY = 'matinee.name';
 const RECENT_KEY = 'matinee.recentRooms';
@@ -54,6 +55,10 @@ const els = {
   copyCodeIcon: $('copy-code-icon'),
   topbarCode: $('topbar-code'),
   copyLinkBtn: $('copy-link-btn'),
+  voiceTopbarBtn: $('voice-topbar-btn'),
+  voiceStatusText: $('voice-status-text'),
+  voiceMuteBtn: $('voice-mute-btn'),
+  voiceToggleBtn: $('voice-toggle-btn'),
   avatarStackBtn: $('avatar-stack-btn'),
   settingsBtn: $('settings-btn'),
   settingsPopover: $('settings-popover'),
@@ -102,6 +107,7 @@ const els = {
 // Mount static icons
 els.searchIconSlot.innerHTML = icons.search(15);
 els.mobileSearchBtn.innerHTML = icons.search(16);
+els.voiceTopbarBtn.innerHTML = icons.mic(15);
 els.searchClearBtn.innerHTML = icons.x(14);
 els.copyCodeIcon.innerHTML = icons.copy(13);
 els.copyLinkBtn.innerHTML = icons.link(15);
@@ -135,6 +141,65 @@ const player = new SyncPlayer({
   onBuffering: (buffering) => sendWS({ type: 'playback:buffering', buffering }),
   onDuration: (videoId, duration) => sendWS({ type: 'playback:duration', videoId, duration }),
 });
+
+// --- WebRTC Voice Chat instance ---
+let speakingIds = new Set();
+
+function updateVoiceUI({ active, muted }) {
+  els.voiceTopbarBtn.classList.toggle('active', active && !muted);
+  els.voiceTopbarBtn.classList.toggle('muted', active && muted);
+  els.voiceTopbarBtn.innerHTML = active && muted ? icons.micOff(15) : icons.mic(15);
+  els.voiceTopbarBtn.title = !active
+    ? 'Join voice chat'
+    : muted
+      ? 'Unmute mic (V)'
+      : 'Mute mic (V)';
+
+  els.voiceStatusText.textContent = !active
+    ? 'Not connected'
+    : muted
+      ? 'Connected · Mic muted'
+      : 'Connected · Mic live';
+  els.voiceStatusText.classList.toggle('live', active && !muted);
+
+  els.voiceMuteBtn.hidden = !active;
+  els.voiceMuteBtn.textContent = muted ? 'Unmute' : 'Mute';
+  els.voiceToggleBtn.textContent = active ? 'Leave' : 'Join voice';
+  els.voiceToggleBtn.classList.toggle('btn-primary', !active);
+  els.voiceToggleBtn.classList.toggle('btn-danger', active);
+}
+
+const voice = new VoiceChat({
+  send: (payload) => sendWS(payload),
+  onStateChange: updateVoiceUI,
+  onSpeakingChange: (ids) => {
+    speakingIds = ids;
+    renderSpeakingRings();
+  },
+  onToast: (text, level) => toast(text, level),
+});
+
+els.voiceTopbarBtn.addEventListener('click', () => {
+  if (!voice.active) voice.join();
+  else voice.toggleMute();
+});
+
+els.voiceToggleBtn.addEventListener('click', () => {
+  if (!voice.active) voice.join();
+  else voice.leave(true);
+});
+
+els.voiceMuteBtn.addEventListener('click', () => voice.toggleMute());
+
+function renderSpeakingRings() {
+  document.querySelectorAll('[data-uid-avatar]').forEach((el) => {
+    const uid = el.dataset.uidAvatar;
+    const isSpeaking = speakingIds.has(uid) || (uid === state.youId && speakingIds.has('__self__'));
+    el.classList.toggle('speaking', isSpeaking);
+  });
+}
+
+window.addEventListener('beforeunload', () => voice.leave(false));
 
 // --- Helpers ---
 function formatCode(code) {
@@ -374,6 +439,7 @@ function leaveRoom() {
     old.onclose = null;
     old.close();
   }
+  voice.leave(false);
   state.code = null;
   state.connected = false;
   state.video = null;
@@ -562,6 +628,21 @@ function handleServerMessage(msg) {
       break;
     }
 
+    case 'voice:peer-joined': {
+      voice.handlePeerJoined(msg.peerId);
+      break;
+    }
+
+    case 'voice:peer-left': {
+      voice.handlePeerLeft(msg.peerId);
+      break;
+    }
+
+    case 'voice:signal': {
+      voice.handleSignal(msg.fromId, msg.signal);
+      break;
+    }
+
     case 'toast': {
       toast(msg.text, msg.level === 'error' ? 'error' : 'ok');
       break;
@@ -610,7 +691,7 @@ function renderUsers() {
     shown
       .map(
         (u) =>
-          `<span class="avatar-dot" style="background:${escapeHtml(u.color)}" title="${escapeHtml(u.name)}">${escapeHtml(initial(u.name))}</span>`
+          `<span class="avatar-dot" data-uid-avatar="${escapeHtml(u.id)}" style="background:${escapeHtml(u.color)}" title="${escapeHtml(u.name)}">${escapeHtml(initial(u.name))}</span>`
       )
       .join('') +
     (extra > 0 ? `<span class="avatar-dot avatar-extra">+${extra}</span>` : '');
@@ -619,21 +700,33 @@ function renderUsers() {
   els.peopleList.innerHTML = state.users
     .map((u) => {
       const isYou = u.id === state.youId;
+      const showVol = u.inVoice && !isYou && voice.active;
+      const volPct = Math.round(voice.getPeerVolume(u.id) * 100);
       return `
         <div class="person-row">
           <div class="person-main">
-            <span class="person-avatar" style="background:${escapeHtml(u.color)}">${escapeHtml(initial(u.name))}</span>
+            <span class="person-avatar" data-uid-avatar="${escapeHtml(u.id)}" style="background:${escapeHtml(u.color)}">${escapeHtml(initial(u.name))}</span>
             <span class="person-name">${escapeHtml(u.name)}${isYou ? '<span class="person-you">(you)</span>' : ''}</span>
           </div>
           <div class="person-badges">
+            ${u.inVoice ? `<span class="person-voice-pill${u.muted ? ' muted' : ''}">${u.muted ? 'Muted' : 'Voice'}</span>` : ''}
             ${u.buffering ? '<span class="person-buffering">Buffering</span>' : ''}
             ${u.isHost ? '<span class="person-role">Host</span>' : ''}
           </div>
+          ${showVol ? `<div class="peer-vol-row"><span>Vol</span><input type="range" min="0" max="100" value="${volPct}" class="peer-vol-slider" data-peer-vol="${escapeHtml(u.id)}" aria-label="Volume for ${escapeHtml(u.name)}" /></div>` : ''}
         </div>
       `;
     })
     .join('');
+
+  renderSpeakingRings();
 }
+
+els.peopleList.addEventListener('input', (e) => {
+  const slider = e.target.closest('[data-peer-vol]');
+  if (!slider) return;
+  voice.setPeerVolume(slider.dataset.peerVol, Number(slider.value) / 100);
+});
 
 function updateSettingsUI() {
   const isHost = state.youId && state.hostId === state.youId;
@@ -1168,6 +1261,8 @@ document.addEventListener('keydown', (e) => {
     }
   } else if (e.key.toLowerCase() === 'm') {
     player.toggleMute();
+  } else if (e.key.toLowerCase() === 'v') {
+    if (voice.active) voice.toggleMute();
   } else if (e.key.toLowerCase() === 'f') {
     if (state.video) player.toggleFullscreen();
   } else if (e.key.toLowerCase() === 't') {
