@@ -47,6 +47,30 @@ export function formatTime(sec) {
   return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
 }
 
+export function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)} GB`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)} KB`;
+  return n > 0 ? `${n} B` : '';
+}
+
+export function makeLocalId(file) {
+  const raw = `${file.name}:${file.size}`;
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `local:${(h >>> 0).toString(36)}-${file.size.toString(36)}`;
+}
+
+function srtToVtt(text) {
+  const cleaned = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (/^WEBVTT\b/i.test(cleaned.trim())) return cleaned;
+  return 'WEBVTT\n\n' + cleaned.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+}
+
 let ytApiPromise = null;
 function loadYouTubeApi() {
   if (window.YT && window.YT.Player) return Promise.resolve();
@@ -119,10 +143,18 @@ export class SyncPlayer {
     // On iPhone/iPod, only YouTube's native player controls can open iOS AVPlayer fullscreen
     // (hiding Safari's URL bar and tab bar completely).
     this.useNativeControls = /iPhone|iPod/.test(navigator.userAgent);
+    this.localFiles = new Map(); // localId -> { file, url }
+    this.loadedLocalId = null;
+    this.localHasFile = false;
+    this.subTrackUrl = null;
 
     this.els = {
       frame: document.getElementById('player-frame'),
       roomBody: document.getElementById('room-body'),
+      localVideo: document.getElementById('local-video'),
+      localPickPrompt: document.getElementById('local-pick-prompt'),
+      localPickTitle: document.getElementById('local-pick-title'),
+      localPickSub: document.getElementById('local-pick-sub'),
       shield: document.getElementById('player-shield'),
       emptyStage: document.getElementById('empty-stage'),
       controlsBar: document.getElementById('controls-bar'),
@@ -288,6 +320,8 @@ export class SyncPlayer {
       });
     }
 
+    this.initLocalVideo();
+
     // Volume (local)
     this.els.btnMute.addEventListener('click', () => this.toggleMute());
     this.els.volSlider.addEventListener('input', () => {
@@ -339,6 +373,20 @@ export class SyncPlayer {
     this.els.autoplayPrompt.addEventListener('click', () => {
       this.hasUserGesture = true;
       this.els.autoplayPrompt.hidden = true;
+      if (this.isLocal()) {
+        this.applyLocalVolume();
+        const vid = this.els.localVideo;
+        if (vid && this.localHasFile) {
+          const target = this.getTargetTime();
+          if (Math.abs((vid.currentTime || 0) - target) > 0.6) {
+            try {
+              vid.currentTime = target;
+            } catch {}
+          }
+          if (this.playback.playing) vid.play().catch(() => {});
+        }
+        return;
+      }
       if (this.ready && this.player) {
         this.applyLocalVolume();
         const target = this.getTargetTime();
@@ -587,13 +635,203 @@ export class SyncPlayer {
     return Math.max(0, target);
   }
 
+  isLocal() {
+    return this.video?.source === 'local';
+  }
+
+  initLocalVideo() {
+    const vid = this.els.localVideo;
+    if (!vid) return;
+
+    vid.addEventListener('loadedmetadata', () => {
+      if (!this.isLocal() || !this.video) return;
+      this.applyLocalVolume();
+      const d = vid.duration;
+      if (Number.isFinite(d) && d > 1 && this.reportedDurationFor !== this.video.id) {
+        this.reportedDurationFor = this.video.id;
+        this.cb.onDuration(this.video.id, d);
+      }
+      this.syncLocalPlayback(true);
+    });
+
+    vid.addEventListener('playing', () => {
+      if (!this.isLocal() || !this.video) return;
+      this.clearAutoplayCheck();
+      this.els.autoplayPrompt.hidden = true;
+      this.setBuffering(false);
+      if (this.useNativeControls && Date.now() >= this.suppressNativeUntil && !this.playback.playing) {
+        this.suppressNativeUntil = Date.now() + 800;
+        this.cb.onPlay(vid.currentTime || 0);
+      }
+    });
+
+    vid.addEventListener('pause', () => {
+      if (!this.isLocal() || !this.video) return;
+      this.setBuffering(false);
+      if (this.useNativeControls && Date.now() >= this.suppressNativeUntil && this.playback.playing && !vid.ended) {
+        this.suppressNativeUntil = Date.now() + 800;
+        this.cb.onPause(vid.currentTime || 0);
+      }
+    });
+
+    vid.addEventListener('waiting', () => {
+      if (this.isLocal()) this.setBuffering(true);
+    });
+
+    vid.addEventListener('ended', () => {
+      if (!this.isLocal() || !this.video) return;
+      this.setBuffering(false);
+      if (this.playback.playing) this.cb.onEnded(this.playback.seq);
+    });
+
+    vid.addEventListener('error', () => {
+      if (!this.isLocal() || !this.localHasFile) return;
+      this.els.embedOpenLink.hidden = true;
+      if (this.els.embedErrorTitle) this.els.embedErrorTitle.textContent = "Couldn't play this file";
+      if (this.els.embedErrorSub) {
+        this.els.embedErrorSub.textContent = 'Try an MP4 (H.264/AAC) or WebM video supported by your browser.';
+      }
+      if (this.els.embedRetryBtn) this.els.embedRetryBtn.hidden = true;
+      this.els.embedError.hidden = false;
+    });
+  }
+
+  registerLocalFile(file, existingId = null) {
+    const id = existingId || makeLocalId(file);
+    let entry = this.localFiles.get(id);
+    if (!entry || entry.file !== file) {
+      if (entry?.url) {
+        try {
+          URL.revokeObjectURL(entry.url);
+        } catch {}
+      }
+      entry = { file, url: URL.createObjectURL(file) };
+      this.localFiles.set(id, entry);
+    }
+    return { id, url: entry.url, file };
+  }
+
+  attachLocalFile(file) {
+    if (!file || !this.isLocal() || !this.video) return;
+    this.registerLocalFile(file, this.video.id);
+    this.loadedLocalId = null;
+    this.localHasFile = true;
+    this.els.localPickPrompt.hidden = true;
+    this.els.embedError.hidden = true;
+    this.syncLocalPlayback(true);
+  }
+
+  async loadSubtitleFile(file) {
+    if (!file || !this.els.localVideo) return false;
+    const text = await file.text();
+    const vtt = srtToVtt(text);
+    if (this.subTrackUrl) {
+      try {
+        URL.revokeObjectURL(this.subTrackUrl);
+      } catch {}
+    }
+    this.subTrackUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+    this.els.localVideo.querySelectorAll('track').forEach((t) => t.remove());
+    const track = document.createElement('track');
+    track.kind = 'subtitles';
+    track.label = file.name.slice(0, 24);
+    track.srclang = 'en';
+    track.src = this.subTrackUrl;
+    track.default = true;
+    this.els.localVideo.appendChild(track);
+    this.captionsOn = true;
+    this.els.btnCC.classList.add('active');
+    setTimeout(() => {
+      const tracks = this.els.localVideo.textTracks;
+      if (tracks && tracks[0]) tracks[0].mode = 'showing';
+    }, 60);
+    return true;
+  }
+
+  syncLocalPlayback(initial = false) {
+    const vid = this.els.localVideo;
+    if (!vid || !this.isLocal() || !this.video) return;
+
+    const entry = this.localFiles.get(this.video.id);
+    if (!entry) {
+      this.localHasFile = false;
+      this.loadedLocalId = null;
+      vid.pause();
+      vid.hidden = true;
+      this.els.controlsBar.hidden = true;
+      this.els.shield.hidden = true;
+      if (this.els.iosRoomBar) this.els.iosRoomBar.hidden = true;
+      const sizeText = this.video.fileSize ? ` (${formatBytes(this.video.fileSize)})` : '';
+      if (this.els.localPickTitle) {
+        this.els.localPickTitle.textContent = this.video.fileName || this.video.title;
+      }
+      if (this.els.localPickSub) {
+        this.els.localPickSub.textContent = `Pick this local file${sizeText} from your device to watch in sync.`;
+      }
+      this.els.localPickPrompt.hidden = false;
+      return;
+    }
+
+    this.localHasFile = true;
+    this.els.localPickPrompt.hidden = true;
+    vid.hidden = false;
+    vid.controls = this.useNativeControls;
+    this.els.controlsBar.hidden = this.useNativeControls;
+    this.els.shield.hidden = this.useNativeControls;
+    if (this.els.iosRoomBar) this.els.iosRoomBar.hidden = !this.useNativeControls;
+
+    if (this.loadedLocalId !== this.video.id) {
+      this.loadedLocalId = this.video.id;
+      this.reportedDurationFor = null;
+      this.suppressNativeUntil = Date.now() + 1200;
+      vid.src = entry.url;
+      vid.load();
+      this.applyLocalVolume();
+      this.revealControls();
+      return;
+    }
+
+    const target = this.getTargetTime();
+    this.suppressNativeUntil = Date.now() + 1100;
+    if (vid.readyState >= 1 && (initial || Math.abs((vid.currentTime || 0) - target) > 1.0)) {
+      try {
+        vid.currentTime = Math.max(0, target);
+      } catch {}
+    }
+
+    if (vid.playbackRate !== this.playback.rate) {
+      vid.playbackRate = this.playback.rate;
+    }
+
+    this.applyLocalVolume();
+    if (this.playback.playing) {
+      vid.play().catch(() => {
+        if (!this.useNativeControls) {
+          this.els.autoplayLabel.textContent = 'Click to join live playback';
+          this.els.autoplayPrompt.hidden = false;
+        }
+      });
+    } else {
+      vid.pause();
+    }
+  }
+
   safeCurrentTime() {
+    if (this.isLocal()) {
+      const t = this.els.localVideo?.currentTime;
+      return Number.isFinite(t) ? t : 0;
+    }
     if (!this.ready || !this.player || typeof this.player.getCurrentTime !== 'function') return 0;
     const t = this.player.getCurrentTime();
     return Number.isFinite(t) ? t : 0;
   }
 
   getDuration() {
+    if (this.isLocal()) {
+      const d = this.els.localVideo?.duration;
+      if (Number.isFinite(d) && d > 0) return d;
+      return this.video?.durationSec || 0;
+    }
     if (this.ready && this.player && typeof this.player.getDuration === 'function') {
       const d = this.player.getDuration();
       if (Number.isFinite(d) && d > 0) return d;
@@ -607,10 +845,14 @@ export class SyncPlayer {
     this.playback = { ...this.playback, ...playback };
     this.embedError = false;
     this.els.embedError.hidden = true;
+    this.els.localPickPrompt.hidden = true;
+    if (this.els.embedOpenLink) this.els.embedOpenLink.hidden = false;
     this.updateUIStates();
 
     if (!this.video) {
       this.loadedVideoId = null;
+      this.loadedLocalId = null;
+      this.localHasFile = false;
       this.lastNativeSample = null;
       this.clearReadyWatchdog();
       this.els.emptyStage.hidden = false;
@@ -618,6 +860,10 @@ export class SyncPlayer {
       this.els.shield.hidden = true;
       this.els.autoplayPrompt.hidden = true;
       if (this.els.iosRoomBar) this.els.iosRoomBar.hidden = true;
+      if (this.els.localVideo) {
+        this.els.localVideo.pause();
+        this.els.localVideo.hidden = true;
+      }
       if (this.ready && this.player) {
         this.suppressNativeUntil = Date.now() + 900;
         try {
@@ -628,6 +874,31 @@ export class SyncPlayer {
     }
 
     this.els.emptyStage.hidden = true;
+    const ytEl = document.getElementById('yt-player-host');
+
+    if (this.isLocal()) {
+      // Switch player stage to local HTML5 <video> and silence YouTube
+      this.clearReadyWatchdog();
+      this.clearAutoplayCheck();
+      this.els.autoplayPrompt.hidden = true;
+      if (ytEl) ytEl.style.visibility = 'hidden';
+      if (this.ready && this.player) {
+        try {
+          this.player.pauseVideo();
+        } catch {}
+      }
+      this.syncLocalPlayback(true);
+      return;
+    }
+
+    // Switch back to YouTube mode
+    if (this.els.localVideo) {
+      this.els.localVideo.pause();
+      this.els.localVideo.hidden = true;
+    }
+    this.loadedLocalId = null;
+    this.localHasFile = false;
+    if (ytEl) ytEl.style.visibility = '';
     this.els.controlsBar.hidden = this.useNativeControls;
     this.els.shield.hidden = this.useNativeControls;
     if (this.els.iosRoomBar) this.els.iosRoomBar.hidden = !this.useNativeControls;
@@ -644,7 +915,33 @@ export class SyncPlayer {
     this.playback = { ...this.playback, ...playback };
     this.updateUIStates();
 
-    if (!this.video || !this.ready || !this.player) return;
+    if (!this.video) return;
+
+    if (this.isLocal()) {
+      this.syncLocalPlayback(reason === 'seek' || reason === 'restart' || reason === 'sync' || reason.startsWith('skip:'));
+      if (reason === 'play' && !prevPlaying) this.flash(icons.play(22));
+      else if (reason === 'pause' && prevPlaying) this.flash(icons.pause(22));
+      else if (reason.startsWith('skip:')) {
+        const delta = Number(reason.split(':')[1]);
+        this.flash(delta > 0 ? `+${delta}s` : `${delta}s`);
+      }
+      if (actor) {
+        const t = this.getTargetTime();
+        let verb = '';
+        if (reason === 'play') verb = 'resumed';
+        else if (reason === 'pause') verb = 'paused';
+        else if (reason === 'seek') verb = `jumped to ${formatTime(t)}`;
+        else if (reason.startsWith('skip:')) {
+          const d = Number(reason.split(':')[1]);
+          verb = d > 0 ? `skipped +${d}s` : `rewound ${Math.abs(d)}s`;
+        } else if (reason === 'rate') verb = `set speed to ${this.playback.rate}×`;
+        else if (reason === 'restart') verb = 'restarted';
+        if (verb) this.showActorPill(`${actor.name} ${verb}`);
+      }
+      return;
+    }
+
+    if (!this.ready || !this.player) return;
 
     this.suppressNativeUntil = Date.now() + 1100;
     const target = this.getTargetTime();
@@ -920,7 +1217,7 @@ export class SyncPlayer {
     setInterval(() => {
       if (!this.video || this.isDraggingScrub || this.useNativeControls) return;
       const dur = this.getDuration();
-      const cur = this.ready && !this.embedError
+      const cur = (this.isLocal() && this.localHasFile) || (this.ready && !this.embedError)
         ? this.safeCurrentTime()
         : this.getTargetTime();
 
@@ -949,7 +1246,10 @@ export class SyncPlayer {
         }
       }
 
-      if (this.ready && this.player?.getVideoLoadedFraction) {
+      if (this.isLocal() && this.localHasFile && this.els.localVideo?.buffered?.length > 0 && dur > 0) {
+        const end = this.els.localVideo.buffered.end(this.els.localVideo.buffered.length - 1);
+        this.els.scrubBuffer.style.width = `${Math.max(0, Math.min(100, (end / dur) * 100))}%`;
+      } else if (this.ready && this.player?.getVideoLoadedFraction) {
         const buf = Math.max(0, Math.min(100, this.player.getVideoLoadedFraction() * 100));
         this.els.scrubBuffer.style.width = `${buf}%`;
       }
@@ -959,10 +1259,25 @@ export class SyncPlayer {
     // YouTube only supports discrete speeds (0.25..2 by 0.25 steps), so we NEVER
     // hammer invalid 1.05x/0.95x rates that cause audio/video resets and freezes.
     setInterval(() => {
-      if (!this.video || !this.ready || !this.player || !this.playback.playing || this.embedError) return;
+      if (!this.video || !this.playback.playing || this.embedError) return;
       if (this.video.isLive) return;
       const now = Date.now();
       if (now - this.lastHardSeekAt < 2500) return;
+
+      if (this.isLocal()) {
+        const vid = this.els.localVideo;
+        if (!vid || !this.localHasFile || vid.paused || vid.readyState < 2) return;
+        const diff = Math.abs(this.getTargetTime() - (vid.currentTime || 0));
+        if (diff > 2.5 && now - this.lastAutoSeekAt > 5000) {
+          this.lastAutoSeekAt = now;
+          try {
+            vid.currentTime = Math.max(0, this.getTargetTime());
+          } catch {}
+        }
+        return;
+      }
+
+      if (!this.ready || !this.player) return;
 
       const st = this.player.getPlayerState?.();
       if (st !== window.YT?.PlayerState?.PLAYING) {
@@ -1009,7 +1324,7 @@ export class SyncPlayer {
   togglePlay() {
     if (!this.video) return;
     this.hasUserGesture = true;
-    const t = this.ready ? this.safeCurrentTime() : this.getTargetTime();
+    const t = this.isLocal() || this.ready ? this.safeCurrentTime() : this.getTargetTime();
     if (this.playback.playing) {
       this.cb.onPause(t);
     } else {
@@ -1035,6 +1350,10 @@ export class SyncPlayer {
   }
 
   applyLocalVolume() {
+    if (this.els.localVideo) {
+      this.els.localVideo.muted = Boolean(this.muted || this.volume === 0);
+      this.els.localVideo.volume = Math.max(0, Math.min(1, this.volume / 100));
+    }
     if (!this.ready || !this.player) return;
     try {
       if (this.muted || this.volume === 0) {
@@ -1049,6 +1368,13 @@ export class SyncPlayer {
   toggleCaptions() {
     this.captionsOn = !this.captionsOn;
     this.els.btnCC.classList.toggle('active', this.captionsOn);
+    if (this.isLocal() && this.els.localVideo?.textTracks) {
+      const tracks = this.els.localVideo.textTracks;
+      for (let i = 0; i < tracks.length; i++) {
+        tracks[i].mode = this.captionsOn && i === 0 ? 'showing' : 'hidden';
+      }
+      return;
+    }
     if (!this.ready || !this.player) return;
     try {
       if (this.captionsOn) {
@@ -1096,6 +1422,12 @@ export class SyncPlayer {
   }
 
   toggleFullscreen() {
+    if (this.isLocal() && this.useNativeControls && this.els.localVideo?.webkitEnterFullscreen) {
+      try {
+        this.els.localVideo.webkitEnterFullscreen();
+        return;
+      } catch {}
+    }
     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
     const isPseudo = this.els.frame.classList.contains('pseudo-fullscreen');
 

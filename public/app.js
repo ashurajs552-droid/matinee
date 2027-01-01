@@ -1,6 +1,6 @@
-import { icons } from './icons.js?v=10';
-import { SyncPlayer, formatTime } from './player.js?v=10';
-import { VoiceChat } from './voice.js?v=10';
+import { icons } from './icons.js?v=11';
+import { SyncPlayer, formatTime, formatBytes } from './player.js?v=11';
+import { VoiceChat } from './voice.js?v=11';
 
 const NAME_KEY = 'matinee.name';
 const RECENT_KEY = 'matinee.recentRooms';
@@ -60,6 +60,9 @@ const els = {
   searchIconSlot: $('search-icon-slot'),
   searchInput: $('yt-search-input'),
   searchClearBtn: $('search-clear-btn'),
+  searchLocalBtn: $('search-local-btn'),
+  localFileInput: $('local-file-input'),
+  localSubInput: $('local-sub-input'),
   mobileSearchBtn: $('mobile-search-btn'),
   mobileSearchCancel: $('mobile-search-cancel'),
   searchDropdown: $('search-dropdown'),
@@ -88,6 +91,10 @@ const els = {
 
   emptyCodeBtn: $('empty-code-btn'),
   emptyStarters: $('empty-starters'),
+  emptyLocalBtn: $('empty-local-btn'),
+  localPickBtn: $('local-pick-btn'),
+  localSubBtn: $('local-sub-btn'),
+  localSwapBtn: $('local-swap-btn'),
   reactionsLayer: $('reactions-layer'),
 
   nowTitle: $('now-title'),
@@ -122,6 +129,7 @@ const els = {
 
 // Mount static icons
 els.searchIconSlot.innerHTML = icons.search(15);
+els.searchLocalBtn.innerHTML = icons.folder(15);
 els.mobileSearchBtn.innerHTML = icons.search(16);
 els.voiceTopbarBtn.innerHTML = icons.mic(15);
 els.searchClearBtn.innerHTML = icons.x(14);
@@ -750,21 +758,111 @@ function handleServerMessage(msg) {
   }
 }
 
+// --- Local Device Video & Subtitles ---
+let localPickMode = 'broadcast'; // 'broadcast' | 'match'
+
+function openLocalFilePicker(mode = 'broadcast') {
+  localPickMode = mode;
+  els.localFileInput.value = '';
+  els.localFileInput.click();
+}
+
+function handleSelectedVideoFile(file) {
+  if (!file) return;
+  if (localPickMode === 'match' && state.video?.source === 'local') {
+    player.attachLocalFile(file);
+    toast(`Loaded "${file.name}"`);
+    return;
+  }
+  const reg = player.registerLocalFile(file);
+  const video = {
+    source: 'local',
+    id: reg.id,
+    title: file.name,
+    fileName: file.name,
+    fileSize: file.size,
+    channel: 'Local file',
+    duration: '',
+    durationSec: 0,
+    thumbnail: '',
+    isLive: false,
+  };
+  sendWS({ type: 'video:load', video, autoplay: true });
+  closeMobileSearch();
+  toast(`Playing "${file.name}" from device`);
+}
+
+els.searchLocalBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  openLocalFilePicker('broadcast');
+});
+els.emptyLocalBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  openLocalFilePicker('broadcast');
+});
+els.localPickBtn.addEventListener('click', () => openLocalFilePicker('match'));
+els.localSwapBtn.addEventListener('click', () => openLocalFilePicker('broadcast'));
+els.localSubBtn.addEventListener('click', () => {
+  els.localSubInput.value = '';
+  els.localSubInput.click();
+});
+
+els.localFileInput.addEventListener('change', () => {
+  const file = els.localFileInput.files?.[0];
+  if (file) handleSelectedVideoFile(file);
+});
+
+els.localSubInput.addEventListener('change', async () => {
+  const file = els.localSubInput.files?.[0];
+  if (!file) return;
+  await player.loadSubtitleFile(file);
+  toast(`Subtitles loaded: ${file.name}`);
+});
+
+// Drag & drop local video or subtitle directly onto the player
+const frameEl = document.getElementById('player-frame');
+if (frameEl) {
+  frameEl.addEventListener('dragover', (e) => {
+    if (!state.code) return;
+    e.preventDefault();
+    frameEl.classList.add('drag-over');
+  });
+  frameEl.addEventListener('dragleave', () => frameEl.classList.remove('drag-over'));
+  frameEl.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    frameEl.classList.remove('drag-over');
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (/\.(srt|vtt)$/i.test(file.name)) {
+      await player.loadSubtitleFile(file);
+      toast(`Subtitles loaded: ${file.name}`);
+    } else if (file.type.startsWith('video/') || /\.(mp4|mkv|webm|mov|m4v)$/i.test(file.name)) {
+      localPickMode = state.video?.source === 'local' && !player.localHasFile ? 'match' : 'broadcast';
+      handleSelectedVideoFile(file);
+    }
+  });
+}
+
 // --- Rendering ---
 function renderNowPlaying() {
   const v = state.video;
   if (!v) {
     els.nowTitle.textContent = 'Ready when you are';
-    els.nowChannel.textContent = 'Search YouTube above to load a video';
+    els.nowChannel.textContent = 'Search YouTube or play a video from your device';
     els.nowDot.hidden = true;
     els.nowAddedBy.hidden = true;
     els.nowLiveDot.hidden = true;
     els.nowYtLink.hidden = true;
+    els.localSubBtn.hidden = true;
+    els.localSwapBtn.hidden = true;
     return;
   }
 
+  const isLocal = v.source === 'local';
   els.nowTitle.textContent = v.title;
-  els.nowChannel.textContent = v.channel || 'YouTube';
+  els.nowChannel.textContent = isLocal
+    ? `Local file${v.fileSize ? ` · ${formatBytes(v.fileSize)}` : ''}`
+    : v.channel || 'YouTube';
   if (v.addedBy) {
     els.nowDot.hidden = false;
     els.nowAddedBy.hidden = false;
@@ -774,8 +872,16 @@ function renderNowPlaying() {
     els.nowAddedBy.hidden = true;
   }
   els.nowLiveDot.hidden = false;
-  els.nowYtLink.hidden = false;
-  els.nowYtLink.href = `https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}`;
+  if (isLocal) {
+    els.nowYtLink.hidden = true;
+    els.localSubBtn.hidden = false;
+    els.localSwapBtn.hidden = false;
+  } else {
+    els.nowYtLink.hidden = false;
+    els.nowYtLink.href = `https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}`;
+    els.localSubBtn.hidden = true;
+    els.localSwapBtn.hidden = true;
+  }
 }
 
 function renderUsers() {
@@ -851,8 +957,8 @@ function renderQueue() {
     .map(
       (item, idx) => `
       <div class="queue-item" data-qid="${escapeHtml(item.queueId)}">
-        <div class="queue-thumb" data-action="play">
-          <img src="${escapeHtml(item.thumbnail)}" alt="" loading="lazy" />
+        <div class="queue-thumb${item.source === 'local' ? ' queue-local-thumb' : ''}" data-action="play">
+          ${item.source === 'local' ? icons.folder(18) : `<img src="${escapeHtml(item.thumbnail)}" alt="" loading="lazy" />`}
           ${item.duration ? `<span class="thumb-dur${item.isLive ? ' live' : ''}">${escapeHtml(item.duration)}</span>` : ''}
         </div>
         <div class="queue-meta">

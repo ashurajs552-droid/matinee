@@ -20,7 +20,7 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='4' width='20' height='16' rx='3' fill='%231c1b19' stroke='%23f0ede6' stroke-width='1.5'/%3E%3Cpolygon points='10,8.5 16,12 10,15.5' fill='%23d96b43'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="/styles.css?v=10" />
+    <link rel="stylesheet" href="/styles.css?v=11" />
   </head>
   <body>
     <!-- Landing View -->
@@ -114,9 +114,12 @@
               />
               <kbd class="search-kbd" id="search-kbd">/</kbd>
               <button id="search-clear-btn" class="icon-btn icon-btn-sm" type="button" aria-label="Clear search" hidden></button>
+              <button id="search-local-btn" class="icon-btn icon-btn-sm" type="button" title="Play video from device" aria-label="Play video from device"></button>
             </div>
             <button id="mobile-search-cancel" class="search-cancel-btn" type="button">Cancel</button>
           </div>
+          <input id="local-file-input" type="file" accept="video/*,.mp4,.mkv,.webm,.mov,.m4v" hidden />
+          <input id="local-sub-input" type="file" accept=".srt,.vtt,text/vtt" hidden />
 
           <div id="search-dropdown" class="search-dropdown" hidden>
             <div id="search-suggestions" class="search-suggestions" hidden></div>
@@ -182,6 +185,7 @@
           <div class="player-frame" id="player-frame">
             <div class="player-aspect" id="player-aspect">
               <div id="yt-player-host"></div>
+              <video id="local-video" class="local-video" playsinline preload="auto" hidden></video>
 
               <!-- Transparent interaction shield over iframe -->
               <div id="player-shield" class="player-shield" hidden></div>
@@ -204,6 +208,15 @@
                 <span id="autoplay-label">Click to sync playback</span>
               </button>
 
+              <!-- Local file chooser overlay when another viewer starts a local file -->
+              <div id="local-pick-prompt" class="local-pick-prompt" hidden>
+                <p class="embed-error-title" id="local-pick-title">Playing a local video</p>
+                <p class="embed-error-sub" id="local-pick-sub">Pick the same file from your device to watch in sync.</p>
+                <div class="embed-error-actions">
+                  <button id="local-pick-btn" class="btn btn-primary btn-sm" type="button">Choose file from device</button>
+                </div>
+              </div>
+
               <!-- Embed error fallback -->
               <div id="embed-error" class="embed-error" hidden>
                 <p class="embed-error-title" id="embed-error-title">This video can't be embedded</p>
@@ -220,14 +233,14 @@
                 <div class="empty-stage-inner">
                   <p class="empty-title">Nothing playing yet</p>
                   <p class="empty-sub">
-                    Search YouTube above or paste any link to start watching with your room.
+                    Search YouTube above, paste a link, or play a video straight from your device.
                   </p>
                   <div class="empty-starters" id="empty-starters">
+                    <button type="button" class="starter-chip starter-chip-local" id="empty-local-btn">From device</button>
                     <button type="button" class="starter-chip" data-q="NPR Tiny Desk Concert">Tiny Desk</button>
                     <button type="button" class="starter-chip" data-q="lofi hip hop mix">Lo-fi beats</button>
                     <button type="button" class="starter-chip" data-q="award winning short film">Short films</button>
                     <button type="button" class="starter-chip" data-q="stand up comedy clip">Stand-up</button>
-                    <button type="button" class="starter-chip" data-q="mini documentary">Documentaries</button>
                   </div>
                   <div class="empty-invite">
                     <span>Invite code</span>
@@ -306,6 +319,8 @@
                 <span id="now-added-by" hidden></span>
                 <span class="meta-dot" id="now-live-dot" hidden>·</span>
                 <a id="now-yt-link" class="meta-link" target="_blank" rel="noopener noreferrer" hidden>Watch on YouTube</a>
+                <button id="local-sub-btn" class="meta-link" type="button" hidden>Load subtitles (.srt/.vtt)</button>
+                <button id="local-swap-btn" class="meta-link" type="button" hidden>Change file</button>
               </div>
             </div>
 
@@ -424,6 +439,6 @@
     <!-- Subtle toast container -->
     <div id="toast-root" class="toast-root" aria-live="polite"></div>
 
-    <script type="module" src="/app.js?v=10"></script>
+    <script type="module" src="/app.js?v=11"></script>
   </body>
 </html>
