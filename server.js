@@ -44,6 +44,11 @@ app.use(
 
 // --- REST API ---
 
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  next();
+});
+
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, rooms: rooms.rooms.size });
 });
@@ -126,6 +131,7 @@ function sendNotice(room, text) {
 }
 
 function emitPlayback(room, actor = null, reason = '') {
+  rooms.schedulePersist();
   rooms.broadcast(room, {
     type: 'playback:state',
     playback: rooms.serializePlayback(room),
@@ -136,6 +142,7 @@ function emitPlayback(room, actor = null, reason = '') {
 }
 
 function emitQueue(room) {
+  rooms.schedulePersist();
   rooms.broadcast(room, {
     type: 'queue:state',
     queue: room.queue,
@@ -144,6 +151,7 @@ function emitQueue(room) {
 }
 
 function emitVideo(room, actor = null, reason = '') {
+  rooms.schedulePersist();
   rooms.broadcast(room, {
     type: 'video:state',
     video: room.video,
@@ -164,8 +172,11 @@ const ALLOWED_REACTIONS = new Set(['👍', '❤️', '😂', '😮', '👏']);
 
 wss.on('connection', (ws) => {
   ws.isAlive = true;
+  ws.missedPongs = 0;
+  ws.isReplaced = false;
   ws.on('pong', () => {
     ws.isAlive = true;
+    ws.missedPongs = 0;
   });
 
   let currentRoom = null;
@@ -175,6 +186,9 @@ wss.on('connection', (ws) => {
   let lastEndedSeq = -1;
 
   ws.on('message', async (raw) => {
+    ws.isAlive = true;
+    ws.missedPongs = 0;
+
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -193,17 +207,25 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // 2. Join room
+    // 2. Join room (supports seamless resume via clientId and auto-restore on server restart)
     if (msg.type === 'room:join') {
       const code = rooms.normalizeCode(msg.code);
-      const room = code ? rooms.getRoom(code) : null;
+      if (!code) {
+        send(ws, { type: 'room:error', code: 'INVALID_CODE', text: 'Room code must be 6 digits.' });
+        return;
+      }
+
+      let room = rooms.getRoom(code);
+      if (!room && msg.recreate === true) {
+        room = rooms.createRoomWithCode(code, msg.restore || null);
+      }
       if (!room) {
         send(ws, { type: 'room:error', code: 'NOT_FOUND', text: 'No active room with that 6-digit code.' });
         return;
       }
 
       // Leave previous room cleanly if switching
-      if (currentRoom && currentUser) {
+      if (currentRoom && currentUser && currentRoom.code !== room.code) {
         const res = rooms.removeUser(currentRoom, currentUser.id);
         if (res) {
           rooms.broadcast(currentRoom, {
@@ -214,8 +236,9 @@ wss.on('connection', (ws) => {
         }
       }
 
+      const { user, resumed } = rooms.addUser(room, ws, msg.name, msg.clientId);
       currentRoom = room;
-      currentUser = rooms.addUser(room, ws, msg.name);
+      currentUser = user;
 
       send(ws, {
         type: 'room:snapshot',
@@ -232,12 +255,17 @@ wss.on('connection', (ws) => {
         currentUser.id
       );
 
-      sendNotice(room, `${currentUser.name} joined`);
+      if (!resumed) {
+        sendNotice(room, `${currentUser.name} joined`);
+      }
       return;
     }
 
     // All remaining actions require an active room membership
-    if (!currentRoom || !currentUser) return;
+    if (!currentRoom || !currentUser) {
+      send(ws, { type: 'room:rejoin-needed' });
+      return;
+    }
     const room = currentRoom;
     const user = currentUser;
 
@@ -589,6 +617,7 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
+    if (ws.isReplaced) return;
     if (!currentRoom || !currentUser) return;
     const room = currentRoom;
     const wasInVoice = Boolean(currentUser.inVoice);
@@ -614,19 +643,42 @@ wss.on('connection', (ws) => {
   });
 });
 
-// Keep-alive sweep every 25 seconds
+// Generous keep-alive sweep: tolerates brief mobile backgrounding / 5G drops (~70s)
 const heartbeat = setInterval(() => {
   for (const ws of wss.clients) {
     if (ws.isAlive === false) {
-      ws.terminate();
-      continue;
+      ws.missedPongs = (ws.missedPongs || 0) + 1;
+      if (ws.missedPongs >= 2) {
+        ws.terminate();
+        continue;
+      }
+    } else {
+      ws.missedPongs = 0;
     }
     ws.isAlive = false;
-    ws.ping();
+    try {
+      ws.ping();
+    } catch {}
   }
-}, 25000);
+}, 35000);
 
-wss.on('close', () => clearInterval(heartbeat));
+// Application-level JSON keepalive every 20s so reverse proxies (Render/Cloudflare/nginx)
+// never close idle WebSocket connections when mobile browsers throttle background timers.
+const jsonKeepalive = setInterval(() => {
+  const payload = JSON.stringify({ type: 'sys:keepalive', serverTime: Date.now() });
+  for (const ws of wss.clients) {
+    if (ws.readyState === 1) {
+      try {
+        ws.send(payload);
+      } catch {}
+    }
+  }
+}, 20000);
+
+wss.on('close', () => {
+  clearInterval(heartbeat);
+  clearInterval(jsonKeepalive);
+});
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`matinee running at http://localhost:${PORT}`);

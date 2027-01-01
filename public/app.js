@@ -1,12 +1,28 @@
-import { icons } from './icons.js?v=9';
-import { SyncPlayer, formatTime } from './player.js?v=9';
-import { VoiceChat } from './voice.js?v=9';
+import { icons } from './icons.js?v=10';
+import { SyncPlayer, formatTime } from './player.js?v=10';
+import { VoiceChat } from './voice.js?v=10';
 
 const NAME_KEY = 'matinee.name';
 const RECENT_KEY = 'matinee.recentRooms';
+const CLIENT_ID_KEY = 'matinee.clientId';
+
+function getClientId() {
+  try {
+    let id = sessionStorage.getItem(CLIENT_ID_KEY);
+    if (!id) {
+      id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      sessionStorage.setItem(CLIENT_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
 
 const state = {
   code: null,
+  clientId: getClientId(),
+  hasJoinedOnce: false,
   youId: null,
   hostId: null,
   settings: { hostOnly: false },
@@ -392,7 +408,7 @@ async function tryJoinRoom(code) {
   const name = saveName(els.displayNameInput.value) || 'Guest';
   els.joinRoomBtn.disabled = true;
   try {
-    const res = await fetch(`/api/rooms/${code}`);
+    const res = await fetch(`/api/rooms/${code}`, { cache: 'no-store' });
     if (!res.ok) {
       showLandingError('No active room found with that code.');
       els.joinRoomBtn.disabled = false;
@@ -408,6 +424,7 @@ async function tryJoinRoom(code) {
 // --- Room Entry / Exit ---
 function enterRoom(code, name) {
   state.code = code;
+  state.hasJoinedOnce = false;
   pushRecentRoom(code);
   window.history.replaceState({}, '', `/?room=${code}`);
 
@@ -441,6 +458,7 @@ function leaveRoom() {
   }
   voice.leave(false);
   state.code = null;
+  state.hasJoinedOnce = false;
   state.connected = false;
   state.video = null;
   state.queue = [];
@@ -479,10 +497,43 @@ function updateSyncIndicator(mode, text) {
   els.syncText.textContent = text;
 }
 
+function buildRoomJoinPayload(code, name) {
+  const payload = {
+    type: 'room:join',
+    code,
+    name,
+    clientId: state.clientId,
+  };
+  if (state.hasJoinedOnce) {
+    payload.recreate = true;
+    payload.restore = {
+      settings: state.settings,
+      video: state.video,
+      queue: state.queue,
+      playback: {
+        playing: player.playback.playing,
+        time: player.getTargetTime(),
+        rate: player.playback.rate,
+        loop: player.playback.loop,
+      },
+    };
+  }
+  return payload;
+}
+
 function connectWS(code, name) {
+  if (state.reconnectTimer) {
+    clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = null;
+  }
   if (state.ws) {
-    state.ws.onclose = null;
-    state.ws.close();
+    const old = state.ws;
+    state.ws = null;
+    old.onclose = null;
+    old.onerror = null;
+    try {
+      old.close();
+    } catch {}
   }
   updateSyncIndicator('warn', 'Connecting');
 
@@ -490,10 +541,11 @@ function connectWS(code, name) {
   state.ws = ws;
 
   ws.onopen = () => {
+    if (state.ws !== ws || !state.code) return;
     state.connected = true;
     state.reconnectAttempt = 0;
     sendWS({ type: 'sync:ping', t0: Date.now() });
-    sendWS({ type: 'room:join', code, name });
+    sendWS(buildRoomJoinPayload(state.code, getSavedName() || name));
 
     if (state.pingTimer) clearInterval(state.pingTimer);
     state.pingTimer = setInterval(() => {
@@ -514,26 +566,60 @@ function connectWS(code, name) {
   };
 
   ws.onclose = () => {
+    if (state.ws !== ws) return;
     state.connected = false;
     if (state.pingTimer) {
       clearInterval(state.pingTimer);
       state.pingTimer = null;
     }
     if (!state.code) return;
-    updateSyncIndicator('bad', 'Reconnecting');
-    const delay = Math.min(8000, 600 * Math.pow(1.6, state.reconnectAttempt++));
+    updateSyncIndicator('warn', 'Reconnecting');
+    const delay = Math.min(5000, 450 * Math.pow(1.5, state.reconnectAttempt++));
     state.reconnectTimer = setTimeout(() => {
       if (state.code) connectWS(state.code, getSavedName() || name);
     }, delay);
   };
 
   ws.onerror = () => {
-    updateSyncIndicator('bad', 'Offline');
+    if (state.ws !== ws) return;
+    updateSyncIndicator('warn', 'Reconnecting');
   };
 }
 
+// Instant recovery when mobile Safari/Chrome wakes from background or regains network
+function recoverConnection() {
+  if (!state.code) return;
+  const open = state.ws && state.ws.readyState === WebSocket.OPEN;
+  const connecting = state.ws && state.ws.readyState === WebSocket.CONNECTING;
+  if (!open && !connecting) {
+    state.reconnectAttempt = 0;
+    connectWS(state.code, getSavedName() || 'Guest');
+  } else if (open) {
+    sendWS({ type: 'sync:ping', t0: Date.now() });
+    sendWS({ type: 'playback:sync-request' });
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') recoverConnection();
+});
+window.addEventListener('online', recoverConnection);
+window.addEventListener('pageshow', recoverConnection);
+
 function handleServerMessage(msg) {
   switch (msg.type) {
+    case 'sys:keepalive': {
+      // Server-sent JSON keepalive keeps reverse proxies from idling out mobile sockets
+      break;
+    }
+
+    case 'room:rejoin-needed': {
+      if (state.code) {
+        sendWS(buildRoomJoinPayload(state.code, getSavedName() || 'Guest'));
+      }
+      break;
+    }
+
     case 'sync:pong': {
       const rtt = player.recordClockSample(msg.t0, msg.serverTime);
       const label = rtt < 150 ? `Synced · ${rtt}ms` : `${rtt}ms`;
@@ -542,13 +628,19 @@ function handleServerMessage(msg) {
     }
 
     case 'room:error': {
-      leaveRoom();
-      showLandingError(msg.text || 'Could not join room');
+      // Only return to landing if the user had NOT already joined this room
+      if (!state.hasJoinedOnce) {
+        leaveRoom();
+        showLandingError(msg.text || 'Could not join room');
+      } else {
+        sendWS({ ...buildRoomJoinPayload(state.code, getSavedName() || 'Guest'), recreate: true });
+      }
       break;
     }
 
     case 'room:snapshot': {
       const s = msg.snapshot;
+      state.hasJoinedOnce = true;
       state.youId = s.youId;
       state.hostId = s.hostId;
       state.settings = s.settings;
@@ -564,6 +656,11 @@ function handleServerMessage(msg) {
       renderMessages(true);
       updateSettingsUI();
       player.applySnapshot(state.video, s.playback);
+
+      // Re-register voice presence after reconnect if the user's mic was already active
+      if (voice.active) {
+        sendWS({ type: 'voice:join', muted: voice.muted });
+      }
       break;
     }
 
